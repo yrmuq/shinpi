@@ -1,4 +1,5 @@
 use crate::device::{same_id, Band, Device, Kind, Reading, Scan};
+use crate::notices;
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, os::unix::fs::OpenOptionsExt, path::PathBuf};
 
@@ -109,10 +110,27 @@ impl Config {
     }
 
     pub fn normalize_history(&mut self) {
-        self.history_count = self.history_count.min(20);
-        if self.legacy_history_enabled.take() == Some(false) {
-            self.history_count = 0;
-        }
+        let count = if self.legacy_history_enabled.take() == Some(false) {
+            0
+        } else {
+            self.history_count
+        };
+        self.set_history_count(count);
+    }
+
+    pub fn set_history_count(&mut self, count: u32) {
+        self.history_count = count.min(notices::LIMIT as u32);
+        notices::trim(&mut self.history, self.history_count as usize);
+    }
+
+    pub fn record_notice(&mut self, message: String, at: u64, test: bool) -> bool {
+        notices::push(
+            &mut self.history,
+            self.history_count as usize,
+            message,
+            at,
+            test,
+        )
     }
 
     pub fn reset_appearance(&mut self) {
@@ -125,7 +143,7 @@ impl Config {
         self.panel_width = defaults.panel_width;
         self.legacy_history_enabled = None;
         self.history_hidden = defaults.history_hidden;
-        self.history_count = defaults.history_count;
+        self.set_history_count(defaults.history_count);
         self.reset_window_settings();
         self.dev_tab = false;
     }
@@ -239,8 +257,6 @@ pub fn load() -> Config {
     config.panel_width = config.panel_width.clamp(280, 800);
     config.normalize_metrics();
     config.normalize_history();
-    let excess = config.history.len().saturating_sub(crate::notices::LIMIT);
-    config.history.drain(..excess);
     config.tray_orientation = config.tray_orientation.min(3);
     config.low_threshold = config.low_threshold.min(100);
     config.repeat_minutes = config.repeat_minutes.clamp(1, 10080);
@@ -267,6 +283,60 @@ pub fn save(config: &Config) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_notifications_limits_storage_and_dismissal_does_not_reveal_old_entries() {
+        use std::time::{Duration, Instant};
+
+        let mut config = Config::default();
+        config.set_history_count(5);
+        for at in 1..=6 {
+            assert!(config.record_notice(at.to_string(), at, false));
+        }
+        // An older config could store more records than the displayed count.
+        let mut saved = serde_json::to_value(&config).unwrap();
+        saved["history_count"] = 3.into();
+        let mut config: Config = serde_json::from_value(saved).unwrap();
+        config.normalize_history();
+        assert_eq!(
+            config
+                .history
+                .iter()
+                .map(|note| note.at)
+                .collect::<Vec<_>>(),
+            [4, 5, 6]
+        );
+        assert!(config.record_notice("New notice".into(), 7, true));
+        assert_eq!(
+            config
+                .history
+                .iter()
+                .map(|note| note.at)
+                .collect::<Vec<_>>(),
+            [5, 6, 7]
+        );
+
+        let dismissed = config.history[1].id;
+        let now = Instant::now();
+        assert!(notices::dismiss(&mut config.history, dismissed, now));
+        assert!(notices::remove_dismissed(
+            &mut config.history,
+            now + Duration::from_secs(1)
+        ));
+        config.set_history_count(5);
+        assert_eq!(
+            config
+                .history
+                .iter()
+                .map(|note| note.at)
+                .collect::<Vec<_>>(),
+            [5, 7]
+        );
+        config.set_history_count(0);
+        assert!(!config.record_notice("While disabled".into(), 8, false));
+        config.set_history_count(3);
+        assert!(config.history.is_empty());
+    }
 
     #[test]
     fn device_order_and_tile_layout_persist_together() {
@@ -350,7 +420,7 @@ mod tests {
         device.reading.percent = Some(10);
         config.add(&device);
         config.devices[0].last_notified = 123;
-        crate::notices::push(&mut config.history, "Kept notice".into(), 123, false);
+        config.record_notice("Kept notice".into(), 123, false);
         config.normalize_metrics();
         let mut restored: Config =
             serde_json::from_str(&serde_json::to_string(&config).unwrap()).unwrap();

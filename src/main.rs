@@ -447,10 +447,7 @@ fn fill_notices(notices: &Notices, state: &State) {
         .unwrap_or_default()
         .as_secs();
     let history = &state.config.history;
-    let first = history
-        .len()
-        .saturating_sub(state.config.history_count as usize);
-    for (index, note) in history[first..].iter().enumerate() {
+    for (index, note) in history.iter().enumerate() {
         let row = NoticeRow {
             id: note.id,
             message: note.message.clone().into(),
@@ -473,9 +470,8 @@ fn fill_notices(notices: &Notices, state: &State) {
             rows.insert(index, row);
         }
     }
-    let count = history.len() - first;
-    while rows.row_count() > count {
-        rows.remove(count);
+    while rows.row_count() > history.len() {
+        rows.remove(history.len());
     }
 }
 
@@ -1365,7 +1361,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     Command::HistoryCount(value) => {
                         let mut state = data.borrow_mut();
-                        state.config.history_count = value.min(20);
+                        state.config.set_history_count(value);
                         state.config.history_hidden = false;
                         changed = true;
                     }
@@ -1394,8 +1390,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 .duration_since(UNIX_EPOCH)
                                 .unwrap_or_default()
                                 .as_secs();
-                            notices::push(&mut state.config.history, message.clone(), now, true);
-                            changed = true;
+                            changed |= state.config.record_notice(message.clone(), now, true);
                             let tx = update_tx.clone();
                             rt_handle.spawn(async move {
                                 let result = notify::send(&title, &message)
@@ -1545,7 +1540,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 {
                                     device.last_notified = at;
                                 }
-                                notices::push(&mut state.config.history, message, at, false);
+                                state.config.record_notice(message, at, false);
                                 changed = true;
                                 state.notification_error.clear();
                             }

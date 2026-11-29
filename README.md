@@ -53,8 +53,8 @@
 | Send test notification in Dev | Test the same desktop notification service independently of battery rules, inspect its reply or error, and review why each selected device can or cannot notify. |
 | Automatically check for updates in Dev | Enable or disable checks when opening About (enabled by default); the preference is saved. |
 | Reset in Dev | Restore the default window dimensions, logo size, resize lock and automatic update checks. |
-| Reset at the bottom of General | Restore appearance defaults and hide Dev; keep selected devices, notification history, notification rules and the update-check preference. |
-| Panel width and Recent notifications in General → Appearance | Set the device panel width and displayed history count; `0` disables the notification panel. |
+| Reset at the bottom of General | Restore appearance defaults, including the history limit, and hide Dev; keep selected devices, notification rules and the update-check preference. |
+| Panel width and Recent notifications in General → Appearance | Set the panel width and the number of recent entries to keep. Lowering the limit discards older entries; `0` clears and disables history. |
 | Triangle | Toggle notification history. |
 | `×` on a notification | Dismiss the entry. |
 | Pin icon | Keep the panel open when it loses focus. |

@@ -4,13 +4,14 @@
 
 - Do not build or publish aarch64 AppImage or Flatpak packages until that support is explicitly requested.
 - Keep the About attribution table limited to Component, Upstream and Integration Details, matching yoin's dev UI; the user explicitly excluded a License column.
-- Appearance Reset preserves devices, saved readings, notification timestamps, history, notification rules and the update-check preference; Dev Reset restores window dimensions, logo size, the resize lock and automatic update checks.
+- Appearance Reset preserves devices, saved readings, notification timestamps, notification rules and the update-check preference, and applies the default history limit; Dev Reset restores window dimensions, logo size, the resize lock and automatic update checks.
 
 - Battery polling and low-charge notifications continue while all application windows are closed.
 - Keep each device's last successful notification timestamp across charge fluctuations and charging so Repeat every limits notification frequency.
 - Reclaim hidden UI components without losing the selected settings tab or popup pin state; periodic UI refreshes must only visit visible windows.
 - Reuse decoded SVG images through a bounded cache so repeated refreshes do not retain an unbounded set of images.
-- Write Dev test notifications to the panel history even if the system notification service rejects them, so panel testing does not depend on system delivery.
+- When panel history is enabled, write Dev test notifications to it even if the system notification service rejects them.
+- Apply Recent notifications as a storage limit so dismissing an entry cannot reveal older entries; zero disables history while desktop notifications continue.
 - Treat the instance counter of a directly attached USB HID device as transient and keep selections separate by source, USB port and interface when a hardware address or serial is unavailable.
 
 ## External Compatibility Constraints
