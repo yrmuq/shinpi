@@ -179,15 +179,12 @@ impl Config {
             }
         }
         for selected in &mut self.devices {
-            if let Some(fresh) = scan.find(&selected.id).filter(|d| d.has_reading()) {
-                if selected.reading != fresh.reading {
-                    selected.reading = fresh.reading.clone();
-                    changed = true;
-                }
-                if !fresh.reading.low(self.low_threshold) && selected.last_notified != 0 {
-                    selected.last_notified = 0;
-                    changed = true;
-                }
+            if let Some(fresh) = scan
+                .find(&selected.id)
+                .filter(|d| d.has_reading() && d.reading != selected.reading)
+            {
+                selected.reading = fresh.reading.clone();
+                changed = true;
             }
         }
         changed
@@ -430,7 +427,7 @@ mod tests {
         assert_eq!(selected.name, "My mouse");
         assert_eq!(selected.kind, Kind::Other);
         assert_eq!(selected.reading.percent, Some(100));
-        assert_eq!(selected.last_notified, 0);
+        assert_eq!(selected.last_notified, 123);
         assert!(!config.observe(&scan));
     }
 

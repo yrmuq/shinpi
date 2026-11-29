@@ -7,6 +7,7 @@
 - Appearance Reset preserves devices, saved readings, notification timestamps, history, notification rules and the update-check preference; Dev Reset restores window dimensions, logo size, the resize lock and automatic update checks.
 
 - Battery polling and low-charge notifications continue while all application windows are closed.
+- Keep each device's last successful notification timestamp across charge fluctuations and charging so Repeat every limits notification frequency.
 - Reclaim hidden UI components without losing the selected settings tab or popup pin state; periodic UI refreshes must only visit visible windows.
 - Reuse decoded SVG images through a bounded cache so repeated refreshes do not retain an unbounded set of images.
 - Write Dev test notifications to the panel history even if the system notification service rejects them, so panel testing does not depend on system delivery.
