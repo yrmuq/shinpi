@@ -84,10 +84,6 @@ impl Reading {
             value
         }
     }
-
-    pub fn low(&self, threshold: u8) -> bool {
-        !self.charging && self.percentage().is_some_and(|p| p <= threshold)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -338,15 +334,11 @@ mod tests {
                 Some(expected)
             );
         }
-        let mut coarse = Reading {
+        let coarse = Reading {
             level: Some("Низкий".into()),
             ..Default::default()
         };
-        assert!(!coarse.low(24));
-        assert!(coarse.low(25));
         assert_eq!(coarse.band(), Some(Band::Low));
-        coarse.charging = true;
-        assert!(!coarse.low(100));
         assert_eq!(Reading::default().band(), None);
         assert_eq!(address("AA_BB_CC_DD_EE_FF"), address("aa:bb:cc:dd:ee:ff"));
         assert!(address("aa:bb:cc:dd:ee:ff:00").is_none());
@@ -369,12 +361,9 @@ mod tests {
             assert_eq!(reading.percentage(), Some(percent));
             assert_eq!(reading.text(), format!("{percent}%"));
             assert_eq!(reading.band(), Some(band));
-            assert!(reading.low(percent));
-            assert!(!reading.low(percent - 1));
             assert_eq!(reading.percent, None);
             reading.charging = true;
             assert_eq!(reading.text(), format!("ϟ {percent}%"));
-            assert!(!reading.low(100));
             reading.percent = Some(0);
             assert_eq!(reading.percentage(), Some(0));
         }
@@ -384,7 +373,6 @@ mod tests {
         };
         assert_eq!(unknown.percentage(), None);
         assert_eq!(unknown.band(), None);
-        assert!(!unknown.low(100));
         assert_eq!(Reading::default().text(), "Нет данных");
         assert_eq!(
             Reading {

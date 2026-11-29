@@ -30,7 +30,14 @@ fn next_id() -> i32 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-pub fn push(notes: &mut Vec<Note>, message: String, at: u64, test: bool) {
+pub fn trim(notes: &mut Vec<Note>, limit: usize) {
+    notes.drain(..notes.len().saturating_sub(limit.min(LIMIT)));
+}
+
+pub fn push(notes: &mut Vec<Note>, limit: usize, message: String, at: u64, test: bool) -> bool {
+    if limit == 0 {
+        return false;
+    }
     notes.push(Note {
         id: next_id(),
         message,
@@ -38,7 +45,8 @@ pub fn push(notes: &mut Vec<Note>, message: String, at: u64, test: bool) {
         test,
         dismissed_at: None,
     });
-    notes.drain(..notes.len().saturating_sub(LIMIT));
+    trim(notes, limit);
+    true
 }
 
 pub fn dismiss(notes: &mut [Note], id: i32, now: Instant) -> bool {
@@ -113,7 +121,7 @@ mod tests {
     fn history_keeps_latest_records_restores_and_dismisses_only_chosen_note() {
         let mut notes = Vec::new();
         for at in 1..=22 {
-            push(&mut notes, at.to_string(), at, at == 5);
+            push(&mut notes, LIMIT, at.to_string(), at, at == 5);
         }
         assert_eq!(notes.len(), LIMIT);
         assert_eq!(notes[0].at, 3);

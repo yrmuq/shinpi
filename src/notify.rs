@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn changed_rules_notify_at_twenty_percent_and_repeat_after_one_minute() {
+    fn threshold_and_charging_fluctuations_respect_the_repeat_interval() {
         let catalog = crate::i18n::Catalog::load("English");
         let mut headset = Device::new(
             "headset".into(),
@@ -172,6 +172,18 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert!(first[0].1.contains("20%"));
         config.devices[0].last_notified = 10000;
+        for (now, percent, charging) in [
+            (10010, 21, false),
+            (10020, 20, false),
+            (10030, 20, true),
+            (10040, 20, false),
+        ] {
+            scan.devices[0].reading.percent = Some(percent);
+            scan.devices[0].reading.charging = charging;
+            config.observe(&scan);
+            assert!(due(&config, &scan, now, &catalog).is_empty());
+        }
+        assert_eq!(config.devices[0].last_notified, 10000);
         assert!(due(&config, &scan, 10059, &catalog).is_empty());
         assert_eq!(due(&config, &scan, 10060, &catalog).len(), 1);
         assert!(due(&config, &Scan::default(), 10060, &catalog).is_empty());

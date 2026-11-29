@@ -53,11 +53,13 @@
 | Send test notification in Dev | Test the same desktop notification service independently of battery rules, inspect its reply or error, and review why each selected device can or cannot notify. |
 | Automatically check for updates in Dev | Enable or disable checks when opening About (enabled by default); the preference is saved. |
 | Reset in Dev | Restore the default window dimensions, logo size, resize lock and automatic update checks. |
-| Reset at the bottom of General | Restore appearance defaults and hide Dev; keep selected devices, notification history, notification rules and the update-check preference. |
-| Panel width and Recent notifications in General → Appearance | Set the device panel width and displayed history count; `0` disables the notification panel. |
+| Reset at the bottom of General | Restore appearance defaults, including the history limit, and hide Dev; keep selected devices, notification rules and the update-check preference. |
+| Panel width and Recent notifications in General → Appearance | Set the panel width and the number of recent entries to keep. Lowering the limit discards older entries; `0` clears and disables history. |
 | Triangle | Toggle notification history. |
 | `×` on a notification | Dismiss the entry. |
 | Pin icon | Keep the panel open when it loses focus. |
+| Drag a row in Settings → Devices with the left mouse button | Change the saved device order in the tray panel. |
+| Settings → General → Buttons type | Switch the tray panel between a list and a tile grid. |
 | `Escape` | Close the unpinned panel. |
 | `Tab`, `Enter`, `Space` | Navigate and activate toolbar controls. |
 | `--window` | Open the panel at startup. |
@@ -71,7 +73,7 @@ The mouse wheel scrolls settings content without changing field values or select
 
 Discrete battery levels are displayed as estimates: Critical `10%`, Low `25%`, Normal `50%`, High `75%`, Full `100%`. These estimates use the same color scale and notification threshold as numeric readings.
 
-Changing the notification toggle, threshold or repeat interval requests a fresh reading immediately. The threshold includes equality; a `20%` reading qualifies at a `20%` threshold. Notifications require a current reading from the selected source and pause while charging.
+Changing the notification toggle, threshold or repeat interval requests a fresh reading immediately. The threshold includes equality; a `20%` reading qualifies at a `20%` threshold. Notifications require a current reading from the selected source and pause while charging. The repeat interval applies per device even if its charge crosses the threshold or it starts charging between readings.
 
 </details>
 
