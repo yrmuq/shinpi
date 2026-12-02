@@ -24,8 +24,9 @@ if (!process.env.GH_TOKEN) throw new Error('Missing SHINPI_DEPENDENCY_TOKEN');
 run('git', ['fetch', 'origin', 'refs/heads/deps:refs/remotes/origin/deps']);
 const base = run('git', ['rev-parse', 'origin/deps']);
 const lock = run('git', ['show', `${base}:Cargo.lock`]);
-const open = JSON.parse(run('gh', ['pr', 'list', '--repo', repo, '--base', 'deps',
-    '--state', 'open', '--limit', '100', '--json', 'number,headRefName']));
+const listing = run('gh', ['api', '--paginate', `repos/${repo}/pulls?state=open&base=deps&per_page=100`,
+    '--jq', '.[] | {number, headRefName: .head.ref}']);
+const open = listing ? listing.split('\n').map(line => JSON.parse(line)) : [];
 const known = [];
 for (const pr of open) {
     run('git', ['fetch', '--no-tags', 'origin', `refs/pull/${pr.number}/head`]);

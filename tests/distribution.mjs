@@ -41,6 +41,10 @@ test('a report must cover the selected commit and include the Cargo package targ
     try {
         await writeFile(join(directory, 'source-sha'), `${sha}\n`);
         await writeFile(join(directory, 'scanned-at'), `${new Date().toISOString()}\n`);
+        await writeFile(join(directory, 'database.json'), JSON.stringify({
+            UpdatedAt: new Date(Date.now() - 60000).toISOString(),
+            NextUpdate: new Date(Date.now() + 3600000).toISOString(),
+        }));
         const path = join(directory, 'trivy.json');
         await writeFile(path, JSON.stringify({
             SchemaVersion: 2, Results: [{ Type: 'cargo', Target: 'Cargo.lock', Packages: [{ Name: 'test' }] }],

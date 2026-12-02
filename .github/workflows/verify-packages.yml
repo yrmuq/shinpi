@@ -25,9 +25,18 @@ jobs:
         with:
           persist-credentials: false
       - name: Install only the test compositors and package manager
+        env:
+          FORMAT: ${{ matrix.format }}
+          SESSION: ${{ matrix.session }}
         run: |
-          sudo apt-get -o Dir::Etc::sourceparts=- -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources update
-          sudo apt-get install -y --no-install-recommends dbus-daemon flatpak weston xvfb xauth x11-utils
+          set -- dbus-daemon
+          if [ "$SESSION" = x11 ]; then
+            set -- "$@" xvfb xauth x11-utils
+          else
+            set -- "$@" weston
+          fi
+          if [ "$FORMAT" = flatpak ]; then set -- "$@" flatpak; fi
+          sh packaging/tests/install-ci-tools.sh "$@"
       - name: Download the published package and verify its checksum
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,8 +77,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          sudo apt-get -o Dir::Etc::sourceparts=- -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources update
-          sudo apt-get install -y --no-install-recommends dbus-daemon flatpak xvfb xauth
+          sh packaging/tests/install-ci-tools.sh dbus-daemon flatpak xvfb xauth
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive flathub it.mijorus.gearlever
       - name: Verify the embedded update sources with Gear Lever

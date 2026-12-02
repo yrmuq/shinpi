@@ -21,8 +21,7 @@ jobs:
           persist-credentials: false
       - name: Retain the signed Flatpak repository
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ostree
+          sh packaging/tests/install-ci-tools.sh ostree
           sh packaging/flatpak/mirror-pages.sh pages
       - name: Index published AppImage pairs by version
         env:

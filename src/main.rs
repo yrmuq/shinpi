@@ -1157,29 +1157,30 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if !runtime.block_on(place::install()) {
         eprintln!("shinpi: [SHINPI-KWIN] KWin positioning unavailable; using compositor placement");
     }
-    let tray = runtime.block_on(async {
-        use ksni::TrayMethods;
-        tray::Tray {
-            sender: sender.clone(),
-            icons: {
-                let cfg = &state.borrow().config;
-                icons::tray(
-                    cfg.minimum(),
-                    cfg.tray_orientation,
-                    cfg.colored_icon,
-                    theme::resolved(&cfg.theme, theme::system_dark()) == "dark",
-                )
-            },
-            summary: initial_summary,
-            labels: initial_labels,
-        }
-        .assume_sni_available(true)
-        // Flatpak forbids owning ksni's PID-based well-known bus name.
-        .disable_dbus_name(std::path::Path::new("/.flatpak-info").exists())
-        .spawn()
-        .await
-    })
-    .map_err(|error| format!("[SHINPI-TRAY] Could not start the tray service: {error}"))?;
+    let tray = runtime
+        .block_on(async {
+            use ksni::TrayMethods;
+            tray::Tray {
+                sender: sender.clone(),
+                icons: {
+                    let cfg = &state.borrow().config;
+                    icons::tray(
+                        cfg.minimum(),
+                        cfg.tray_orientation,
+                        cfg.colored_icon,
+                        theme::resolved(&cfg.theme, theme::system_dark()) == "dark",
+                    )
+                },
+                summary: initial_summary,
+                labels: initial_labels,
+            }
+            .assume_sni_available(true)
+            // Flatpak forbids owning ksni's PID-based well-known bus name.
+            .disable_dbus_name(std::path::Path::new("/.flatpak-info").exists())
+            .spawn()
+            .await
+        })
+        .map_err(|error| format!("[SHINPI-TRAY] Could not start the tray service: {error}"))?;
     let notification_tx = results_tx.clone();
     let update_tx = results_tx.clone();
     runtime.spawn(async move {

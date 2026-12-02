@@ -20,7 +20,7 @@ if [ "$session" = wayland ]; then
     export XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-shinpi-test
     export XDG_RUNTIME_DIR="$gui_test_dir/runtime"
     mkdir -m 700 "$XDG_RUNTIME_DIR"
-    weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" --idle-time=0 \
+    weston --no-config --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" --idle-time=0 \
         --log="$gui_test_dir/compositor.log" &
     compositor_pid=$!
     i=0

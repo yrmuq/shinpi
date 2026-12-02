@@ -247,9 +247,9 @@ pub async fn scan() -> Scan {
                 scan.warnings.push(format!("[SHINPI-BLUEZ] BlueZ: {e}"));
             }
         }
-        Err(e) => scan
-            .warnings
-            .push(format!("[SHINPI-DBUS-SYSTEM] System D-Bus unavailable: {e}")),
+        Err(e) => scan.warnings.push(format!(
+            "[SHINPI-DBUS-SYSTEM] System D-Bus unavailable: {e}"
+        )),
     }
     scan
 }

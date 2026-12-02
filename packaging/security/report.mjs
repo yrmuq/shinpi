@@ -17,6 +17,13 @@ export async function scanFindings(directory, expected) {
         Date.now() - scanned > 24 * 3600000) {
         throw new Error('The vulnerability report is stale or covers another commit');
     }
+    const database = JSON.parse(await readFile(join(directory, 'database.json'), 'utf8'));
+    const updated = Date.parse(database.UpdatedAt);
+    const expires = Date.parse(database.NextUpdate);
+    if (!Number.isFinite(updated) || !Number.isFinite(expires) ||
+        updated > scanned || scanned - updated > 48 * 3600000 || expires < scanned) {
+        throw new Error('The vulnerability report used stale or unverified data');
+    }
     const raw = JSON.parse(await readFile(join(directory, 'trivy.json'), 'utf8'));
     if (raw.SchemaVersion !== 2 || !Array.isArray(raw.Results) ||
         !raw.Results.some(result => result.Type === 'cargo' &&
