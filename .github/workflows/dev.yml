@@ -63,9 +63,39 @@ jobs:
             target/debug/shinpi-tools
           if-no-files-found: error
           retention-days: 3
-  publish:
+  native-appimage:
     if: needs.appimage.outputs.needed == 'true'
     needs: appimage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        session: [wayland, x11]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: development-appimage
+          path: .
+      - name: Verify that the AppImage opens on ${{ matrix.session }}
+        env:
+          SESSION: ${{ matrix.session }}
+        run: |
+          chmod +x dist/shinpi-x86_64.AppImage
+          (cd dist && sha256sum -c shinpi-x86_64.AppImage.sha256)
+          if [ "$SESSION" = x11 ]; then
+            sh packaging/tests/install-ci-tools.sh dbus-daemon xvfb xauth x11-utils
+            dbus-run-session -- xvfb-run -a sh packaging/tests/gui.sh appimage x11 "$PWD/dist/shinpi-x86_64.AppImage"
+          else
+            sh packaging/tests/install-ci-tools.sh dbus-daemon weston
+            dbus-run-session -- sh packaging/tests/gui.sh appimage wayland "$PWD/dist/shinpi-x86_64.AppImage"
+          fi
+  publish:
+    if: needs.appimage.outputs.needed == 'true'
+    needs: [appimage, native-appimage]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
