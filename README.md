@@ -101,6 +101,8 @@ Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/la
 
 Requires `x86_64` Linux with `glibc` 2.39 or newer, working graphics drivers, a system D-Bus and a StatusNotifier-compatible tray. KDE Plasma is the primary desktop environment.
 
+Native X11 also requires the system `libxkbcommon-x11` library (`libxkbcommon-x11` on Fedora, `libxkbcommon-x11-0` on Debian and Ubuntu).
+
 Download `shinpi-x86_64.AppImage` from the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest). Use [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate it with the desktop. The AppImage embeds a stable GitHub Releases update source. Its companion `.zsync` enables delta updates. Prerelease AppImages use a separate update source that offers the highest newer published version by number, including stable releases. An upgrade to stable switches to the stable source. Import the AppImage itself; Gear Lever reads its update metadata.
 
 ### Flatpak

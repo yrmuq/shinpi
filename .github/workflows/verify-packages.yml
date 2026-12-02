@@ -32,6 +32,7 @@ jobs:
           set -- dbus-daemon
           if [ "$SESSION" = x11 ]; then
             set -- "$@" xvfb xauth x11-utils
+            if [ "$FORMAT" = appimage ]; then set -- "$@" libxkbcommon-x11-0; fi
           else
             set -- "$@" weston
           fi
@@ -77,7 +78,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          sh packaging/tests/install-ci-tools.sh dbus-daemon flatpak xvfb xauth
+          sh packaging/tests/install-ci-tools.sh dbus-daemon flatpak xvfb xauth libxkbcommon-x11-0
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --noninteractive flathub it.mijorus.gearlever
       - name: Verify the embedded update sources with Gear Lever
