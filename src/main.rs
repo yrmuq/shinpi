@@ -105,7 +105,7 @@ async fn scan() -> device::Scan {
         Ok(data) => data,
         Err(e) => device::Scan {
             devices: vec![],
-            warnings: vec![format!("HID scan failed: {e}")],
+            warnings: vec![format!("[SHINPI-HID-SCAN] HID scan failed: {e}")],
         },
     }
 }
@@ -1103,9 +1103,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .any(|a| !matches!(a.as_str(), "--once" | "--window"))
     {
-        return Err(catalog.tr("Unknown argument. See --help").into());
+        return Err(format!(
+            "[SHINPI-ARGUMENT] {}",
+            catalog.tr("Unknown argument. See --help")
+        )
+        .into());
     }
-    let runtime = tokio::runtime::Runtime::new()?;
+    let runtime = tokio::runtime::Runtime::new()
+        .map_err(|error| format!("[SHINPI-RUNTIME] Could not start background work: {error}"))?;
     if args.iter().any(|a| a == "--once") {
         println!(
             "{}",
@@ -1113,7 +1118,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
         return Ok(());
     }
-    let Some(_lock) = single_instance()? else {
+    let Some(_lock) = single_instance()
+        .map_err(|error| format!("[SHINPI-INSTANCE] Could not lock the application: {error}"))?
+    else {
         return Ok(());
     };
     LOCK_WINDOW_SIZE.set(config::load().lock_window_size);
@@ -1121,7 +1128,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .backend_name("winit".into())
         .renderer_name("femtovg".into())
         .with_winit_window_attributes_hook(|a| window_attributes(a, CREATING_PANEL.get()))
-        .select()?;
+        .select()
+        .map_err(|error| {
+            format!("[SHINPI-BACKEND] Could not initialize the display backend: {error}")
+        })?;
     let shell = Rc::new(RefCell::new(Shell::default()));
     let state = Rc::new(RefCell::new(State {
         config: config::load(),
@@ -1168,7 +1178,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .disable_dbus_name(std::path::Path::new("/.flatpak-info").exists())
         .spawn()
         .await
-    })?;
+    })
+    .map_err(|error| format!("[SHINPI-TRAY] Could not start the tray service: {error}"))?;
     let notification_tx = results_tx.clone();
     let update_tx = results_tx.clone();
     runtime.spawn(async move {
@@ -1656,7 +1667,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|a| a == "--window") {
         let _ = sender.send(Command::Toggle);
     }
-    slint::run_event_loop_until_quit()?;
+    slint::run_event_loop_until_quit()
+        .map_err(|error| format!("[SHINPI-EVENT-LOOP] Could not run the event loop: {error}"))?;
     Ok(())
 }
 

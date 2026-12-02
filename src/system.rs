@@ -241,13 +241,15 @@ pub async fn scan() -> Scan {
     {
         Ok(connection) => {
             if let Err(e) = upower(&connection, &mut scan).await {
-                scan.warnings.push(format!("UPower: {e}"));
+                scan.warnings.push(format!("[SHINPI-UPOWER] UPower: {e}"));
             }
             if let Err(e) = bluez(&connection, &mut scan).await {
-                scan.warnings.push(format!("BlueZ: {e}"));
+                scan.warnings.push(format!("[SHINPI-BLUEZ] BlueZ: {e}"));
             }
         }
-        Err(e) => scan.warnings.push(format!("System D-Bus unavailable: {e}")),
+        Err(e) => scan
+            .warnings
+            .push(format!("[SHINPI-DBUS-SYSTEM] System D-Bus unavailable: {e}")),
     }
     scan
 }

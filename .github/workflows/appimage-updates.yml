@@ -1,0 +1,50 @@
+name: AppImage prerelease updates
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-prerelease
+  queue: max
+
+jobs:
+  index:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Retain the signed Flatpak repository
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ostree
+          sh packaging/flatpak/mirror-pages.sh pages
+      - name: Index published AppImage pairs by version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node packaging/appimage/publish-index.mjs pages
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        with:
+          path: pages
+  deploy:
+    needs: index
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+      actions: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        id: deployment
+      - name: Verify the published packages and updated channels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run verify-packages.yml --repo "$GITHUB_REPOSITORY" --ref main

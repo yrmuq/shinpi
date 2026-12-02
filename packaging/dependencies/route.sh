@@ -45,7 +45,7 @@ route() {
     if [ "$base" = deps ]; then
         case "$author:$ref" in
             "$bot":*) ;;
-            "${DEPENDENCY_ACTOR:-}":shinpi-deps-pin-appimagetool|"${DEPENDENCY_ACTOR:-}":shinpi-deps-security-*)
+            "${DEPENDENCY_ACTOR:-}":shinpi-deps-pin-appimagetool|"${DEPENDENCY_ACTOR:-}":shinpi-deps-security-*|"${DEPENDENCY_ACTOR:-}":shinpi-deps-trivy-*)
                 test -n "${DEPENDENCY_ACTOR:-}" || return 0 ;;
             *) return 0 ;;
         esac

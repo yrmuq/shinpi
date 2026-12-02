@@ -106,6 +106,12 @@ impl Catalog {
         if depth >= 8 {
             return text.into();
         }
+        if let Some((code, message)) = text
+            .strip_prefix("[SHINPI-")
+            .and_then(|value| value.split_once("] "))
+        {
+            return format!("[SHINPI-{code}] {}", self.message_at(message, depth + 1));
+        }
         if self.rows.values().any(|row| row.en == text) {
             return self.tr(text);
         }

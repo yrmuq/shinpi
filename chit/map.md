@@ -22,7 +22,10 @@
 - `.github/dependabot.yml` — еженедельные PR Cargo и GitHub Actions в `deps`.
 - `.github/workflows/dependency-pr.yml`, `packaging/dependencies/route.sh`, `packaging/tools/src/advisories.rs` — перенос PR зависимостей из `main`, проверка покрытия advisory и auto-merge в `deps` после обязательной проверки.
 - `.github/workflows/pins.yml`, `packaging/dependencies/pin.sh` — PR с новым закреплённым appimagetool в `deps`.
-- `.github/workflows/deps.yml` — проверки и prerelease из принятых коммитов `deps`. Версия prerelease хранится в теге.
+- `.github/workflows/deps.yml` — подготовка принятого коммита, проверенная сборка и публикация prerelease из `deps`. Версия prerelease хранится в теге.
+- `.github/workflows/security-scan.yml`, `packaging/security/` — недельное сканирование `deps`, свежий скан точного SHA перед релизом, проверка источников исправлений и PR для Cargo.
+- `.github/workflows/appimage-updates.yml`, `packaging/appimage/publish-index.mjs` — индекс zsync для каждой версии prerelease с выбором по номеру релиза, сохраняя подписанный Flatpak-репозиторий.
+- `.github/workflows/verify-packages.yml`, `packaging/tests/` — запуск опубликованного AppImage и Flatpak в отдельных Wayland/X11 сессиях и проверки реальных обновлений через Gear Lever.
 - `.github/actions/setup/`, `packaging/check.sh` — общие библиотеки, Rust, кеш и проверки для CI.
 - `.github/actions/tools/` — отдельная сборка служебной утилиты до подготовки версии; кеш приложения выбирается после подготовки итогового lockfile.
 - `packaging/tools/src/flow.rs`, `notes.rs`, `pins.rs` — служебная утилита Rust: подготовка версий и описаний, публикация CI-релизов, синхронизация `dev`/`deps`, блокировка релиза с непроверенными зависимостями и обновление `appimagetool`.

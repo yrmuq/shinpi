@@ -12,21 +12,47 @@ permissions:
 
 concurrency:
   group: dependency-prerelease
-  cancel-in-progress: false
+  queue: max
 
 jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the precise merged dev source before packaging
+        id: trivy
+        run: |
+          test "$(git log -1 --format=%s)" = "Merge branch 'dev'" || exit 0
+          source=$(git rev-parse "$GITHUB_SHA^2")
+          git worktree add --detach "$RUNNER_TEMP/scan-target" "$source"
+          sh packaging/security/trivy.sh "$RUNNER_TEMP/scan-target" "$source" "$RUNNER_TEMP/trivy-release"
+          node packaging/security/report.mjs release "$RUNNER_TEMP/trivy-release" "$source"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always() && hashFiles('packaging/security/trivy.sh') != ''
+        with:
+          name: stable-trivy-report
+          path: ${{ runner.temp }}/trivy-release
   release:
+    needs: scan
+    if: always() && !cancelled()
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     environment:
       name: github-pages
       url: ${{ steps.pages.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - uses: ./.github/actions/tools
       - name: Prepare release from a dev merge
+        if: needs.scan.result == 'success'
         id: prepare
         run: '"$SHINPI_TOOLS" prepare release'
       - uses: ./.github/actions/setup
@@ -51,13 +77,18 @@ jobs:
         run: |
           sh packaging/flatpak/publish.sh
           sh packaging/flatpak/check.sh
-      - uses: actions/configure-pages@v6
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
         if: steps.prepare.outputs.ready == 'true'
-      - uses: actions/upload-pages-artifact@v5
+      - name: Preserve the update paths for published AppImage prereleases
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node packaging/appimage/publish-index.mjs flatpak-repo
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         if: steps.prepare.outputs.ready == 'true'
         with:
           path: flatpak-repo
-      - uses: actions/deploy-pages@v5
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
         id: pages
         if: steps.prepare.outputs.ready == 'true'
       - name: Verify the deployed update repository
@@ -73,14 +104,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.prepare.outputs.version }}
-        run: target/debug/shinpi-tools publish release "$VERSION"
+        run: |
+          target/debug/shinpi-tools publish release "$VERSION"
+          gh workflow run appimage-updates.yml --repo "$GITHUB_REPOSITORY" --ref main
       - name: Sync released version into dev and rebuild draft
         if: steps.prepare.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: target/debug/shinpi-tools sync-dev
       - name: Bring deps forward without adopting its pending updates
-        if: ${{ !cancelled() && steps.prepare.outcome != 'skipped' }}
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
         run: |
