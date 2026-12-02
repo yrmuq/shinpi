@@ -21,9 +21,9 @@ jobs:
           persist-credentials: false
       - name: Retain the signed Flatpak repository
         run: |
-          sh packaging/tests/install-ci-tools.sh ostree
+          sh packaging/tests/install-ci-tools.sh ostree zsync
           sh packaging/flatpak/mirror-pages.sh pages
-      - name: Index published AppImage pairs by version
+      - name: Generate the channel for the highest published AppImage version
         env:
           GH_TOKEN: ${{ github.token }}
         run: node packaging/appimage/publish-index.mjs pages

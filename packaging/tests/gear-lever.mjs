@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assignUpdates } from '../appimage/publish-index.mjs';
+import { highestPublished } from '../appimage/publish-index.mjs';
 
 const repo = 'yrmuq/shinpi';
 const assetName = 'shinpi-x86_64.AppImage';
@@ -91,10 +91,13 @@ try {
         item.tag_name !== latest && item.assets.some(asset => asset.name === assetName));
     if (previousStable) verify(previousStable.tag_name, latest);
     let managed = 0;
-    for (const [source, target] of assignUpdates(releases)) {
+    const target = highestPublished(releases);
+    for (const item of releases.filter(item => item.prerelease && !item.draft &&
+        item.assets.some(asset => asset.name === assetName))) {
+        const source = item.tag_name;
         const path = acquire(source);
         const info = run(path, '--appimage-updateinformation');
-        if (info !== `zsync|https://yrmuq.github.io/shinpi/appimage/prerelease/${source}/${assetName}.zsync`) continue;
+        if (info !== `zsync|https://yrmuq.github.io/shinpi/appimage/prerelease/${assetName}.zsync`) continue;
         managed++;
         if (source !== target.tag_name) verify(source, target.tag_name);
     }

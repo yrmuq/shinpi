@@ -93,7 +93,7 @@ Changing the notification toggle, threshold or repeat interval requests a fresh 
 
 ### Release scheme
 
-Stable releases use `X.Y.0`. Versions with a non-zero final component, such as `X.Y.1`, are automatic dependency-update prereleases.
+Stable releases use `X.Y.0`. Versions with a non-zero final component, such as `X.Y.1`, are automatic dependency-update prereleases. The weekly build takes the `deps` state as of Friday 20:00 Moscow time (17:00 UTC) and skips weeks without new commits.
 
 Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest), or browse [all releases](https://github.com/yrmuq/shinpi/releases). Development builds remain in the `dev` draft and are not the stable update source.
 

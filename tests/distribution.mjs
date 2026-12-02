@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { assignUpdates, updateControl } from '../packaging/appimage/publish-index.mjs';
+import { highestPublished, verifyControl } from '../packaging/appimage/publish-index.mjs';
+import { weeklySource } from '../packaging/dependencies/weekly.mjs';
 import { scanFindings } from '../packaging/security/report.mjs';
 
 const asset = 'shinpi-x86_64.AppImage';
@@ -12,27 +13,37 @@ const releases = (tag_name, prerelease, draft = false) => ({
     tag_name, prerelease, draft, assets: [{ name: asset }, { name: `${asset}.zsync` }],
 });
 
-test('the prerelease index uses numerical versions, ignores drafts and retains the current pair at the top', () => {
+test('the prerelease channel uses numerical versions and ignores drafts', () => {
     const list = [releases('v0.9.0', false), releases('v0.10.2', true),
         releases('v0.10.10', true), releases('v1.0.0', false, true)];
-    assert.deepEqual(assignUpdates(list).map(([source, target]) => [source, target.tag_name]),
-        [['v0.10.10', 'v0.10.10'], ['v0.10.2', 'v0.10.10']]);
+    assert.equal(highestPublished(list).tag_name, 'v0.10.10');
     list.unshift(releases('v0.11.0', false));
-    assert.deepEqual(assignUpdates(list).map(([source, target]) => [source, target.tag_name]),
-        [['v0.10.10', 'v0.11.0'], ['v0.10.2', 'v0.11.0']]);
+    assert.equal(highestPublished(list).tag_name, 'v0.11.0');
 });
 
-test('the index preserves zsync checksums and rejects a different AppImage', () => {
+test('the channel verifies the release URL and exact AppImage bytes', () => {
     const binary = Buffer.from('final AppImage bytes');
     const sha = createHash('sha1').update(binary).digest('hex');
-    const header = `Filename: ${asset}\nURL: ${asset}\nLength: ${binary.length}\nSHA-1: ${sha}\n\n`;
-    const control = Buffer.concat([Buffer.from(header), Buffer.from([36, 90, 0, 255])]);
     const url = `https://github.com/yrmuq/shinpi/releases/download/v0.10.0/${asset}`;
-    const updated = updateControl(binary, control, url);
-    assert.deepEqual(updated, Buffer.concat([
-        Buffer.from(header.replace(`URL: ${asset}`, `URL: ${url}`)), control.subarray(header.length),
-    ]));
-    assert.throws(() => updateControl(Buffer.from('another AppImage'), control, url), /do not match/);
+    const header = `Filename: ${asset}\nURL: ${url}\nLength: ${binary.length}\nSHA-1: ${sha}\n\n`;
+    const control = Buffer.concat([Buffer.from(header), Buffer.from([36, 90, 0, 255])]);
+    verifyControl(binary, control, url);
+    assert.throws(() => verifyControl(binary, control, `${url}.bad`), /do not match/);
+    assert.throws(() => verifyControl(Buffer.from('another AppImage'), control, url), /do not match/);
+});
+
+test('a late run excludes arrivals after Friday 20:00 Moscow and skips unchanged weeks', () => {
+    const older = 'a'.repeat(40), included = 'b'.repeat(40), later = 'c'.repeat(40);
+    const activity = [
+        { after: later, timestamp: '2026-12-04T17:00:01Z' },
+        { after: included, timestamp: '2026-12-04T17:00:00Z' },
+        { after: older, timestamp: '2026-11-27T16:30:00Z' },
+    ];
+    assert.deepEqual(weeklySource('2026-12-05T02:25:00Z', activity, later),
+        { cutoff: '2026-12-04', source: included });
+    assert.deepEqual(weeklySource('2026-12-18T17:15:00Z', activity, later),
+        { cutoff: '2026-12-18', source: '' });
+    assert.throws(() => weeklySource('2026-12-05T02:25:00Z', activity, older), /does not yet match/);
 });
 
 test('a report must cover the selected commit and include the Cargo package target', async () => {

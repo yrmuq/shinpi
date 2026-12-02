@@ -78,6 +78,7 @@ impl Fixture {
             .env("GITHUB_REPOSITORY", "owner/repo")
             .env("GITHUB_SHA", "a".repeat(40))
             .env("GITHUB_OUTPUT", self.root.join("output"))
+            .env("DEPS_CUTOFF", "2026-12-04")
             .env("INCLUDE_FLATPAK", "false");
         command
     }
@@ -176,7 +177,7 @@ case "$1" in
             *'/actions/workflows/dev.yml/runs?'*) cat "$STUB_DIR/runs.json" ;;
             *'/git/ref/heads/dev'*) cat "$STUB_DIR/ref.json" ;;
             *'/assets '*) cat "$STUB_DIR/assets.json" ;;
-            *'--jq .[].tag_name'*'/releases?'*) jq -r '.[].tag_name' "$STUB_DIR/releases.json" ;;
+            *'@tsv'*'/releases?'*) jq -r '.[] | [.tag_name, .draft] | @tsv' "$STUB_DIR/releases.json" ;;
             *'/releases?'*) cat "$STUB_DIR/releases.json" ;;
             *) exit 2 ;;
         esac
@@ -262,35 +263,37 @@ fn accepted_dependency_prerelease_reserves_versions_and_leaves_branches_untouche
         "releases.json",
         r#"[{"tag_name":"v0.1.5","draft":false,"prerelease":true}]"#,
     );
+    let prepared = fixture
+        .command(&["prepare", "accepted-deps"])
+        .env("DEPS_SOURCE_SHA", &source)
+        .output()
+        .unwrap();
+    assert!(
+        prepared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&prepared.stderr)
+    );
+    assert!(fixture.read("output").ends_with("version=0.1.6\n"));
+    assert_eq!(fixture.git(&["rev-parse", "HEAD^"]), source);
+    fixture.git(&["checkout", "deps"]);
+    fixture.write(".github/workflows/test.yml", "uses: actions/checkout@v5\n");
+    fixture.commit("Update action");
+    fixture.git(&["push", "origin", "deps"]);
+    let later = fixture.git(&["rev-parse", "HEAD"]);
+
     fixture.run(&["prepare", "accepted-deps"]);
     assert!(fixture.read("output").ends_with("version=0.1.6\n"));
     assert_eq!(fixture.git(&["rev-parse", "HEAD^"]), source);
     fixture.run(&["publish", "accepted-deps", "0.1.6"]);
     assert_eq!(fixture.git(&["rev-parse", "origin/main"]), stable);
     assert_eq!(fixture.git(&["rev-parse", "origin/dev"]), dev);
-    assert_eq!(fixture.git(&["rev-parse", "origin/deps"]), source);
+    assert_eq!(fixture.git(&["rev-parse", "origin/deps"]), later);
     assert!(fixture
         .read("gh.log")
         .contains("--prerelease --latest=false"));
 
     fixture.run(&["prepare", "accepted-deps"]);
-    assert!(fixture.read("output").ends_with("version=0.1.6\n"));
-    fixture.write(
-        "releases.json",
-        r#"[{"tag_name":"v0.1.5","draft":false},{"tag_name":"v0.1.6","draft":false}]"#,
-    );
-    fixture.run(&["prepare", "accepted-deps"]);
     assert!(fixture.read("output").ends_with("ready=false\n"));
-
-    fixture.git(&["checkout", "deps"]);
-    fixture.write(".github/workflows/test.yml", "uses: actions/checkout@v5\n");
-    fixture.commit("Update action");
-    fixture.git(&["push", "origin", "deps"]);
-    fixture.git(&["checkout", "--detach", "v0.1.6"]);
-    fixture.fails(
-        &["publish", "accepted-deps", "0.1.6"],
-        "Dependency branch changed",
-    );
 }
 
 fn pending_dependency(fixture: &Fixture) -> String {

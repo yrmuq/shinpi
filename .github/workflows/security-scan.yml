@@ -10,6 +10,14 @@ on:
         description: Exact dev commit for the release scan
         type: string
         required: true
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      require_dev_head:
+        type: boolean
+        default: false
   push:
     branches: [dev]
     paths:
@@ -39,8 +47,13 @@ jobs:
         id: source
         env:
           REQUESTED_SHA: ${{ inputs.source_sha }}
+          REQUIRE_DEV_HEAD: ${{ inputs.require_dev_head || false }}
         run: |
           sha=$(git -C scan-target rev-parse HEAD)
+          if [ "$REQUIRE_DEV_HEAD" = true ]; then
+            test "$GITHUB_REF" = refs/heads/dev
+            test "$GITHUB_SHA" = "$REQUESTED_SHA"
+          fi
           test -z "$REQUESTED_SHA" || test "$sha" = "$REQUESTED_SHA"
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
           sh packaging/security/trivy.sh scan-target "$sha" "$RUNNER_TEMP/trivy-report"
@@ -82,7 +95,7 @@ jobs:
           SCAN_SHA: ${{ needs.scan.outputs.source_sha }}
         run: node packaging/security/update.mjs "$RUNNER_TEMP/trivy-report" "$SCAN_SHA"
   release-gate:
-    if: github.event_name == 'workflow_dispatch'
+    if: inputs.source_sha != ''
     needs: scan
     runs-on: ubuntu-24.04
     timeout-minutes: 5

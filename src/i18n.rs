@@ -70,6 +70,10 @@ impl Catalog {
             .unwrap_or_else(|| original.into())
     }
 
+    pub fn failure(&self, code: &str, message: &str, cause: impl std::fmt::Display) -> String {
+        format!("[{code}] {}", self.trf(message, &[&cause.to_string()]))
+    }
+
     pub fn labels(&self) -> Vec<slint::SharedString> {
         let mut labels = vec![
             slint::SharedString::default();

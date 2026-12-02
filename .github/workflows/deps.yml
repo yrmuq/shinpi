@@ -1,12 +1,8 @@
 name: Dependency prerelease
 
 on:
-  push:
-    branches: [deps]
   schedule:
-    # Reconcile merges made using GITHUB_TOKEN.
-    - cron: "23 * * * *"
-  workflow_dispatch:
+    - cron: "0 17 * * 5"
 
 permissions:
   contents: read
@@ -17,23 +13,32 @@ concurrency:
 
 jobs:
   prepare:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
     outputs:
       ready: ${{ steps.prepare.outputs.ready }}
       version: ${{ steps.prepare.outputs.version }}
+      cutoff: ${{ steps.snapshot.outputs.cutoff }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           fetch-depth: 0
-          persist-credentials: false
       - uses: ./.github/actions/tools
-      - name: Prepare the accepted source
+      - name: Resolve the deps branch at the Friday cutoff
+        id: snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node packaging/dependencies/weekly.mjs
+      - name: Reserve the version for the selected cutoff
         id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_DEPS_SHA: ${{ github.event_name == 'push' && github.sha || '' }}
+          DEPS_CUTOFF: ${{ steps.snapshot.outputs.cutoff }}
+          DEPS_SOURCE_SHA: ${{ steps.snapshot.outputs.source }}
         run: '"$SHINPI_TOOLS" prepare accepted-deps'
       - if: steps.prepare.outputs.ready == 'true'
         env:
@@ -91,6 +96,7 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       GH_TOKEN: ${{ github.token }}
+      DEPS_CUTOFF: ${{ needs.prepare.outputs.cutoff }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

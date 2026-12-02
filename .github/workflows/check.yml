@@ -5,15 +5,27 @@ on:
     branches: [dev]
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact dev commit for the release scan
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: check-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
+  pre-release:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/security-scan.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+      require_dev_head: true
   trivy-rescan:
     if: >-
       github.event_name == 'pull_request' &&
@@ -40,7 +52,7 @@ jobs:
           sh packaging/security/trivy.sh scan-target "$GITHUB_SHA" "$RUNNER_TEMP/trivy-rescan"
           node packaging/security/report.mjs rescan "$RUNNER_TEMP/trivy-rescan" "$GITHUB_SHA" "$marker"
   check:
-    if: always() && !cancelled()
+    if: always() && !cancelled() && github.event_name != 'workflow_dispatch'
     needs: trivy-rescan
     runs-on: ubuntu-24.04
     timeout-minutes: 30
