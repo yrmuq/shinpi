@@ -269,7 +269,9 @@ fn accepted_dependency_prerelease_reserves_versions_and_leaves_branches_untouche
     assert_eq!(fixture.git(&["rev-parse", "origin/main"]), stable);
     assert_eq!(fixture.git(&["rev-parse", "origin/dev"]), dev);
     assert_eq!(fixture.git(&["rev-parse", "origin/deps"]), source);
-    assert!(fixture.read("gh.log").contains("--prerelease --latest=false"));
+    assert!(fixture
+        .read("gh.log")
+        .contains("--prerelease --latest=false"));
 
     fixture.run(&["prepare", "accepted-deps"]);
     assert!(fixture.read("output").ends_with("version=0.1.6\n"));

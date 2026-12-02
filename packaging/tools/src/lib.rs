@@ -1,6 +1,7 @@
 // Copyright (C) 2026 yrmuq
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pub mod advisories;
 pub mod checks;
 pub mod draft;
 pub mod flow;

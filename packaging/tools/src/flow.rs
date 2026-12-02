@@ -193,7 +193,8 @@ pub fn prepare_accepted_deps(context: &Context) -> Result<()> {
     };
     fs::write(context.root.join("notes.md"), body)?;
     for tag in tags.lines().chain(published.iter().map(String::as_str)) {
-        let Ok([tag_major, tag_minor, tag_patch]) = parse_version(tag.trim_start_matches('v')) else {
+        let Ok([tag_major, tag_minor, tag_patch]) = parse_version(tag.trim_start_matches('v'))
+        else {
             continue;
         };
         if tag_major == major && tag_minor == minor {

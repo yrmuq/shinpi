@@ -1,7 +1,7 @@
 // Copyright (C) 2026 yrmuq
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use shinpi_tools::{checks, draft, flow, notes, pins, Context, Result};
+use shinpi_tools::{advisories, checks, draft, flow, notes, pins, Context, Result};
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -15,6 +15,7 @@ fn run() -> Result<()> {
         ["prepare", "accepted-deps"] => flow::prepare_accepted_deps(&context),
         ["prepare", "release"] => flow::prepare(&context),
         ["publish", mode, version] => flow::publish(&context, mode, version),
+        ["check-dependency-advisories", source] => advisories::check(&context, source, &stdin()?),
         ["sync-dev"] => flow::sync_dev(&context),
         ["sync-deps"] => flow::sync_deps(&context),
         ["dev-needed"] => draft::needed(&context),

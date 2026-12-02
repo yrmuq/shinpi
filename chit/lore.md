@@ -16,8 +16,8 @@
 
 ## External Compatibility Constraints
 
-- Use the repository automation credential to create pin PRs and retarget security PRs so GitHub schedules their checks without manual workflow approval; native auto-merge for Dependabot uses the workflow token.
-- Require the strict `check` status on `deps` with automatic removal of merged branches; allow the repository automation identity to synchronize `main` to `deps`.
+- Use `SHINPI_DEPENDENCY_TOKEN` to create pin PRs and retarget security PRs so GitHub starts their checks without manual approval; the token needs Contents and Pull requests write and Dependabot alerts read.
+- Enable GitHub auto-merge and merged-branch deletion, require the strict `check` status on `deps`, and allow the repository automation identity to synchronize `main` to `deps`. Use `SHINPI_DEPENDENCY_ACTOR` for a credential owned by a different account.
 
 - `flatpak-builder --run` rejects `--user`; the sandbox launch check passes only `--arch`, because that mode has a separate option table from the build command.
 - Preserve KWin's `Order` when present and remove legacy `rules`/`count` there: Plasma 6.8 migrates a non-empty legacy list by deleting every unlisted rule group, even those listed in `Order`.

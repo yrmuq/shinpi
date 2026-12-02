@@ -33,10 +33,11 @@ jobs:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: ./.github/actions/tools
       - name: Verify the dependency PR and route it through deps
         env:
           GH_TOKEN: ${{ github.token }}
           DEPENDENCY_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
-          DEPENDENCY_ACTOR: ${{ vars.SHINPI_DEPENDENCY_ACTOR }}
+          DEPENDENCY_ACTOR: ${{ vars.SHINPI_DEPENDENCY_ACTOR || github.repository_owner }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: sh packaging/dependencies/route.sh

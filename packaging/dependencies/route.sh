@@ -74,6 +74,23 @@ merge() {
     gh pr merge "$number" --repo "$repo" --auto --merge --match-head-commit "$expected"
 }
 
+close_current() {
+    live=$(gh api "repos/$repo/pulls/$number" --jq '.base.ref + ":" + .head.sha')
+    test "$live" = "main:$candidate"
+    current_deps=$(git ls-remote origin refs/heads/deps | cut -f1)
+    test "$current_deps" = "$(git rev-parse origin/deps)"
+    gh pr close "$number" --repo "$repo" --delete-branch
+}
+
+cargo_fixes_are_covered() {
+    [ "$only_cargo" = true ] && [ "$unknown_dependency" = false ] &&
+        [ -n "${DEPENDENCY_TOKEN:-}" ] && [ -n "${SHINPI_TOOLS:-}" ] || return 1
+    GH_TOKEN="$DEPENDENCY_TOKEN" gh api --paginate "repos/$repo/dependabot/alerts?per_page=100" \
+        > "$scratch/alerts-pages" || return 1
+    jq -s 'add // []' "$scratch/alerts-pages" > "$scratch/alerts" || return 1
+    "$SHINPI_TOOLS" check-dependency-advisories "$candidate" < "$scratch/alerts"
+}
+
 security() {
     number=$1
     expected=$2
@@ -87,13 +104,16 @@ security() {
     set --
     mixed=false
     unknown_dependency=false
+    only_cargo=true
     tab=$(printf '\t')
     while IFS="$tab" read -r status path; do
         valid=false
         if [ "$status" = M ]; then
             case "$path" in
-                Cargo.toml|Cargo.lock|*/Cargo.toml|*/Cargo.lock) valid=true ;;
+                Cargo.toml|Cargo.lock|packaging/tools/Cargo.toml) valid=true ;;
+                */Cargo.toml|*/Cargo.lock) only_cargo=false; valid=true ;;
                 .github/workflows/*.yml|.github/workflows/*.yaml|.github/actions/*/action.yml|.github/actions/*/action.yaml)
+                    only_cargo=false
                     if only_action_refs "$ancestor" "$candidate" "$path"; then valid=true; fi ;;
             esac
         fi
@@ -116,23 +136,22 @@ security() {
     export GIT_INDEX_FILE="$scratch/index"
     rm -f "$GIT_INDEX_FILE"
     git read-tree origin/deps
-    if ! git apply --cached --3way "$scratch/fix.patch"; then
-        unset GIT_INDEX_FILE
-        echo "Cannot verify the exact dependency patch from PR #$number on deps." >&2
-        return 1
+    tree=
+    if git apply --cached --3way "$scratch/fix.patch"; then
+        tree=$(git write-tree)
     fi
-    tree=$(git write-tree)
     unset GIT_INDEX_FILE
-    if [ "$tree" = "$(git rev-parse 'origin/deps^{tree}')" ]; then
-        if [ "$unknown_dependency" = true ]; then
-            echo "Exact dependency changes are in deps; confirm coverage of the remaining files in PR #$number." >&2
-            return 1
-        fi
-        # The complete PR patch has already been applied to deps.
-        live=$(gh api "repos/$repo/pulls/$number" --jq '.base.ref + ":" + .head.sha')
-        test "$live" = "main:$candidate"
-        gh pr close "$number" --repo "$repo" --delete-branch
+    if [ "$tree" = "$(git rev-parse 'origin/deps^{tree}')" ] && [ "$unknown_dependency" = false ]; then
+        close_current
         return
+    fi
+    if cargo_fixes_are_covered; then
+        close_current
+        return
+    fi
+    if [ -z "$tree" ] || [ "$tree" = "$(git rev-parse 'origin/deps^{tree}')" ]; then
+        echo "Cannot verify all dependency fixes from PR #$number on deps." >&2
+        return 1
     fi
 
     : "${DEPENDENCY_TOKEN:?Set SHINPI_DEPENDENCY_TOKEN to retarget or replace PRs automatically}"

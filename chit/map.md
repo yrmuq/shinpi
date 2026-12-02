@@ -20,7 +20,7 @@
 - `.github/workflows/dev.yml` — автоматическая проверка каждого push в `dev`, x86_64 AppImage и контрольные суммы, разовый x86_64 Flatpak в черновике `shinpi dev`.
 - `.github/workflows/release.yml` — обычный релиз после merge `dev` в `main` и возврат версии в `dev`.
 - `.github/dependabot.yml` — еженедельные PR Cargo и GitHub Actions в `deps`.
-- `.github/workflows/dependency-pr.yml`, `packaging/dependencies/route.sh` — перенос PR зависимостей из `main`, проверка покрытия и auto-merge в `deps` после обязательной проверки.
+- `.github/workflows/dependency-pr.yml`, `packaging/dependencies/route.sh`, `packaging/tools/src/advisories.rs` — перенос PR зависимостей из `main`, проверка покрытия advisory и auto-merge в `deps` после обязательной проверки.
 - `.github/workflows/pins.yml`, `packaging/dependencies/pin.sh` — PR с новым закреплённым appimagetool в `deps`.
 - `.github/workflows/deps.yml` — проверки и prerelease из принятых коммитов `deps`. Версия prerelease хранится в теге.
 - `.github/actions/setup/`, `packaging/check.sh` — общие библиотеки, Rust, кеш и проверки для CI.
