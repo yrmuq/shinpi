@@ -1,62 +1,125 @@
 name: Dependency prerelease
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-    branches: [main]
+  schedule:
+    - cron: "0 17 * * 5"
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: dependency-prerelease
-  cancel-in-progress: false
+  queue: max
 
 jobs:
-  prerelease:
-    if: >-
-      github.actor == 'dependabot[bot]' &&
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+  prepare:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      ready: ${{ steps.prepare.outputs.ready }}
+      version: ${{ steps.prepare.outputs.version }}
+      cutoff: ${{ steps.snapshot.outputs.cutoff }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: main
           fetch-depth: 0
       - uses: ./.github/actions/tools
-      - name: Accumulate dependency updates and prepare prerelease
+      - name: Resolve the deps branch at the Friday cutoff
+        id: snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node packaging/dependencies/weekly.mjs
+      - name: Reserve the version for the selected cutoff
         id: prepare
-        run: '"$SHINPI_TOOLS" prepare deps'
-      - uses: ./.github/actions/setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPS_CUTOFF: ${{ steps.snapshot.outputs.cutoff }}
+          DEPS_SOURCE_SHA: ${{ steps.snapshot.outputs.source }}
+        run: '"$SHINPI_TOOLS" prepare accepted-deps'
+      - if: steps.prepare.outputs.ready == 'true'
+        env:
+          VERSION: ${{ steps.prepare.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/dep-source"
+          git bundle create "$RUNNER_TEMP/dep-source/source.bundle" "refs/tags/v$VERSION"
+          cp notes.md "$RUNNER_TEMP/dep-source/notes.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.prepare.outputs.ready == 'true'
+        with:
+          name: dependency-source
+          path: ${{ runner.temp }}/dep-source
+          if-no-files-found: error
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dependency-source
+          path: ${{ runner.temp }}/dep-source
+      - run: |
+          git fetch "$RUNNER_TEMP/dep-source/source.bundle" "refs/tags/v$VERSION:refs/tags/v$VERSION"
+          git checkout --detach "refs/tags/v$VERSION"
+      - uses: ./.github/actions/setup
         with:
           cache: appimage
           flatpak: prerelease
-      - name: Check source
-        if: steps.prepare.outputs.ready == 'true'
-        run: sh packaging/check.sh
+      - run: sh packaging/check.sh
       - name: Import the Flatpak signing key
-        if: steps.prepare.outputs.ready == 'true'
         env:
           FLATPAK_GPG_KEY: ${{ secrets.FLATPAK_GPG_KEY }}
         run: sh packaging/flatpak/prepare.sh prerelease
-      - name: Build and check distribution packages
-        if: steps.prepare.outputs.ready == 'true'
+      - run: sh packaging/release/build.sh prerelease
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dependency-packages
+          path: dist/
+          if-no-files-found: error
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      DEPS_CUTOFF: ${{ needs.prepare.outputs.cutoff }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: ./.github/actions/tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dependency-source
+          path: ${{ runner.temp }}/dep-source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dependency-packages
+          path: dist
+      - name: Verify the transferred packages
         run: |
-          sh packaging/release/build.sh prerelease
-      - name: Publish dependency prerelease
-        if: steps.prepare.outputs.ready == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.prepare.outputs.version }}
-          OLD_DEPS: ${{ steps.prepare.outputs.old_deps }}
-        run: target/debug/shinpi-tools publish deps "$VERSION" "$OLD_DEPS"
-      - name: Close the stored Dependabot pull request
-        if: steps.prepare.outputs.ready == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: gh pr close "$PR_NUMBER" --repo "$GITHUB_REPOSITORY"
+          cd dist
+          for manifest in *.sha256; do sha256sum -c "$manifest"; done
+          test -s shinpi-x86_64.AppImage.zsync
+      - name: Publish the checked prerelease
+        run: |
+          git fetch "$RUNNER_TEMP/dep-source/source.bundle" "refs/tags/v$VERSION:refs/tags/v$VERSION"
+          git checkout --detach "refs/tags/v$VERSION"
+          cp "$RUNNER_TEMP/dep-source/notes.md" notes.md
+          "$SHINPI_TOOLS" publish accepted-deps "$VERSION"
+          gh workflow run appimage-updates.yml --repo "$GITHUB_REPOSITORY" --ref main

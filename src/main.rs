@@ -28,6 +28,13 @@ use tray::Command;
 
 slint::include_modules!();
 
+fn notification_error(catalog: &i18n::Catalog, detail: &str) -> String {
+    format!(
+        "[SHINPI-NOTIFY] {}",
+        catalog.trf("Notifications unavailable: {}", &[detail])
+    )
+}
+
 struct State {
     config: config::Config,
     catalog: i18n::Catalog,
@@ -37,7 +44,7 @@ struct State {
     busy: bool,
     editing: Option<String>,
     pending_notifications: HashSet<String>,
-    notification_error: String,
+    notification_error: Option<String>,
     notification_test: Option<Result<u32, String>>,
     testing_notification: bool,
     update: updates::Status,
@@ -98,7 +105,7 @@ async fn scan() -> device::Scan {
         Ok(data) => data,
         Err(e) => device::Scan {
             devices: vec![],
-            warnings: vec![format!("HID scan failed: {e}")],
+            warnings: vec![format!("[SHINPI-HID-SCAN] HID scan failed: {e}")],
         },
     }
 }
@@ -243,7 +250,18 @@ fn ensure_popup(
         let _ = popup.window();
     }
     CREATING_PANEL.set("");
-    let popup = result.map_err(|e| eprintln!("shinpi: popup: {e}")).ok()?;
+    let popup = result
+        .map_err(|e| {
+            eprintln!(
+                "shinpi: {}",
+                state.borrow().catalog.failure(
+                    "SHINPI-POPUP-INIT",
+                    "Could not create the device panel: {}",
+                    e,
+                )
+            );
+        })
+        .ok()?;
     popup.set_pinned(pinned);
     let tx = sender.clone();
     popup.on_configure(move || {
@@ -326,7 +344,18 @@ fn ensure_notices(
         let _ = notices.window();
     }
     CREATING_PANEL.set("");
-    let notices = result.map_err(|e| eprintln!("shinpi: notices: {e}")).ok()?;
+    let notices = result
+        .map_err(|e| {
+            eprintln!(
+                "shinpi: {}",
+                state.borrow().catalog.failure(
+                    "SHINPI-NOTICES-INIT",
+                    "Could not create the notification panel: {}",
+                    e,
+                )
+            );
+        })
+        .ok()?;
     bind_panel_events(notices.window(), popup, state, sender, true);
     notices.set_notes(ModelRc::new(VecModel::<NoticeRow>::default()));
     let tx = sender.clone();
@@ -477,6 +506,7 @@ fn fill_notices(notices: &Notices, state: &State) {
 
 fn ensure_settings(
     shell: &mut Shell,
+    state: &Rc<RefCell<State>>,
     sender: &tokio::sync::mpsc::UnboundedSender<Command>,
 ) -> Option<Settings> {
     let tab = if let Some(settings) = &shell.settings {
@@ -489,7 +519,16 @@ fn ensure_settings(
     };
     shell.settings = None;
     let settings = Settings::new()
-        .map_err(|e| eprintln!("shinpi: settings: {e}"))
+        .map_err(|e| {
+            eprintln!(
+                "shinpi: {}",
+                state.borrow().catalog.failure(
+                    "SHINPI-SETTINGS-INIT",
+                    "Could not create the settings window: {}",
+                    e,
+                )
+            );
+        })
         .ok()?;
     let tx = sender.clone();
     settings.on_add(move || {
@@ -751,7 +790,7 @@ fn paint(shell: &Shell, state: &State) {
             match &state.notification_test {
                 None => String::new(),
                 Some(Ok(id)) => catalog.trf("The system accepted notification ID {}. If no popup appeared, check Do Not Disturb and shinpi notification permissions in KDE.", &[&id.to_string()]),
-                Some(Err(error)) => catalog.trf("Notifications unavailable: {}", &[error]),
+                Some(Err(error)) => notification_error(catalog, error),
             }
         }.into());
         if cfg.dev_tab {
@@ -760,9 +799,9 @@ fn paint(shell: &Shell, state: &State) {
                 .unwrap_or_default()
                 .as_secs();
             let mut report = notify::diagnostics(cfg, &state.scan, now, catalog);
-            if !state.notification_error.is_empty() {
+            if let Some(error) = &state.notification_error {
                 report.push_str("\n\n");
-                report.push_str(&catalog.message(&state.notification_error));
+                report.push_str(&notification_error(catalog, error));
             }
             settings.set_notification_report(report.into());
             let mut names = vec!["configure", "window-pin"];
@@ -809,9 +848,10 @@ fn paint(shell: &Shell, state: &State) {
                 updates::Status::Available(version) => {
                     catalog.trf("Version {} is available.", &[version])
                 }
-                updates::Status::Failed => {
+                updates::Status::Failed => format!(
+                    "[SHINPI-UPDATE] {}",
                     catalog.tr("Could not check for updates. Try again later.")
-                }
+                ),
             }
             .into(),
         );
@@ -990,8 +1030,8 @@ fn fill(shell: &Shell, state: &State) {
                 )
             }),
     );
-    if !state.notification_error.is_empty() {
-        diagnostics.push(state.catalog.message(&state.notification_error));
+    if let Some(error) = &state.notification_error {
+        diagnostics.push(notification_error(&state.catalog, error));
     }
     if diagnostics.is_empty() {
         diagnostics.push(state.catalog.tr("All sources have been scanned."));
@@ -1015,7 +1055,14 @@ fn animate(popup: &Popup, state: &Rc<RefCell<State>>, timer: &Rc<slint::Timer>, 
         state.borrow_mut().panel_focus = PanelFocus::default();
         popup.set_slide(popup.get_layout_height());
         if let Err(e) = popup.show() {
-            eprintln!("shinpi: {e}");
+            eprintln!(
+                "shinpi: {}",
+                state.borrow().catalog.failure(
+                    "SHINPI-POPUP-SHOW",
+                    "Could not show the device panel: {}",
+                    e,
+                )
+            );
             return;
         }
         state.borrow_mut().closing = false;
@@ -1085,17 +1132,40 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .any(|a| !matches!(a.as_str(), "--once" | "--window"))
     {
-        return Err(catalog.tr("Unknown argument. See --help").into());
+        return Err(format!(
+            "[SHINPI-ARGUMENT] {}",
+            catalog.tr("Unknown argument. See --help")
+        )
+        .into());
     }
-    let runtime = tokio::runtime::Runtime::new()?;
+    let runtime = tokio::runtime::Runtime::new().map_err(|error| {
+        catalog.failure(
+            "SHINPI-RUNTIME",
+            "Could not start background work: {}",
+            error,
+        )
+    })?;
     if args.iter().any(|a| a == "--once") {
         println!(
             "{}",
-            serde_json::to_string_pretty(&runtime.block_on(scan()))?
+            serde_json::to_string_pretty(&runtime.block_on(scan())).map_err(|error| {
+                catalog.failure(
+                    "SHINPI-READINGS-OUTPUT",
+                    "Could not encode device readings: {}",
+                    error,
+                )
+            })?
         );
         return Ok(());
     }
-    let Some(_lock) = single_instance()? else {
+    let Some(_lock) = single_instance().map_err(|error| {
+        catalog.failure(
+            "SHINPI-INSTANCE",
+            "Could not lock the application: {}",
+            error,
+        )
+    })?
+    else {
         return Ok(());
     };
     LOCK_WINDOW_SIZE.set(config::load().lock_window_size);
@@ -1103,7 +1173,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .backend_name("winit".into())
         .renderer_name("femtovg".into())
         .with_winit_window_attributes_hook(|a| window_attributes(a, CREATING_PANEL.get()))
-        .select()?;
+        .select()
+        .map_err(|error| {
+            catalog.failure(
+                "SHINPI-BACKEND",
+                "Could not initialize the display backend: {}",
+                error,
+            )
+        })?;
     let shell = Rc::new(RefCell::new(Shell::default()));
     let state = Rc::new(RefCell::new(State {
         config: config::load(),
@@ -1114,7 +1191,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         busy: true,
         editing: None,
         pending_notifications: HashSet::new(),
-        notification_error: String::new(),
+        notification_error: None,
         notification_test: None,
         testing_notification: false,
         update: updates::Status::Idle,
@@ -1127,30 +1204,44 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let initial_labels =
         ["Refresh", "Settings", "Quit"].map(|label| state.borrow().catalog.tr(label));
     if !runtime.block_on(place::install()) {
-        eprintln!("shinpi: KWin positioning unavailable; using compositor placement");
+        eprintln!(
+            "shinpi: [SHINPI-KWIN] {}",
+            state
+                .borrow()
+                .catalog
+                .tr("KWin positioning unavailable. Using compositor placement.")
+        );
     }
-    let tray = runtime.block_on(async {
-        use ksni::TrayMethods;
-        tray::Tray {
-            sender: sender.clone(),
-            icons: {
-                let cfg = &state.borrow().config;
-                icons::tray(
-                    cfg.minimum(),
-                    cfg.tray_orientation,
-                    cfg.colored_icon,
-                    theme::resolved(&cfg.theme, theme::system_dark()) == "dark",
-                )
-            },
-            summary: initial_summary,
-            labels: initial_labels,
-        }
-        .assume_sni_available(true)
-        // Flatpak forbids owning ksni's PID-based well-known bus name.
-        .disable_dbus_name(std::path::Path::new("/.flatpak-info").exists())
-        .spawn()
-        .await
-    })?;
+    let tray = runtime
+        .block_on(async {
+            use ksni::TrayMethods;
+            tray::Tray {
+                sender: sender.clone(),
+                icons: {
+                    let cfg = &state.borrow().config;
+                    icons::tray(
+                        cfg.minimum(),
+                        cfg.tray_orientation,
+                        cfg.colored_icon,
+                        theme::resolved(&cfg.theme, theme::system_dark()) == "dark",
+                    )
+                },
+                summary: initial_summary,
+                labels: initial_labels,
+            }
+            .assume_sni_available(true)
+            // Flatpak forbids owning ksni's PID-based well-known bus name.
+            .disable_dbus_name(std::path::Path::new("/.flatpak-info").exists())
+            .spawn()
+            .await
+        })
+        .map_err(|error| {
+            state.borrow().catalog.failure(
+                "SHINPI-TRAY",
+                "Could not start the tray service: {}",
+                error,
+            )
+        })?;
     let notification_tx = results_tx.clone();
     let update_tx = results_tx.clone();
     runtime.spawn(async move {
@@ -1234,7 +1325,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 animate(popup, &data, &slide, false);
                             }
                         }
-                        if let Some(settings) = ensure_settings(&mut windows, &tx) {
+                        if let Some(settings) = ensure_settings(&mut windows, &data, &tx) {
                             paint(&windows, &data.borrow());
                             fill(&windows, &data.borrow());
                             settings.show().ok();
@@ -1502,8 +1593,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     Event::LinkOpened(result) => {
                         if let Some(settings) = &windows.settings {
-                            settings.set_error(if result.is_err() {
-                                state.catalog.tr("Could not open the link.").into()
+                            settings.set_error(if let Err(error) = result {
+                                format!(
+                                    "[SHINPI-LINK] {} {error}",
+                                    state.catalog.tr("Could not open the link.")
+                                )
+                                .into()
                             } else {
                                 "".into()
                             });
@@ -1542,11 +1637,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                                 state.config.record_notice(message, at, false);
                                 changed = true;
-                                state.notification_error.clear();
+                                state.notification_error = None;
                             }
                             Err(error) => {
-                                state.notification_error =
-                                    format!("Notifications unavailable: {error}")
+                                state.notification_error = Some(error);
                             }
                         }
                     }
@@ -1558,9 +1652,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let error = config::save(&data.borrow().config)
                     .err()
                     .map(|e| {
-                        data.borrow()
-                            .catalog
-                            .trf("Could not save settings: {}", &[&e.to_string()])
+                        format!(
+                            "[SHINPI-CONFIG-SAVE] {}",
+                            data.borrow()
+                                .catalog
+                                .trf("Could not save settings: {}", &[&e.to_string()])
+                        )
                     })
                     .unwrap_or_default();
                 if !error.is_empty() {
@@ -1632,7 +1729,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|a| a == "--window") {
         let _ = sender.send(Command::Toggle);
     }
-    slint::run_event_loop_until_quit()?;
+    slint::run_event_loop_until_quit().map_err(|error| {
+        state.borrow().catalog.failure(
+            "SHINPI-EVENT-LOOP",
+            "Could not run the event loop: {}",
+            error,
+        )
+    })?;
     Ok(())
 }
 

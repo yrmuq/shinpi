@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/icon.svg" alt="shinpi logo" width="80">
+  <img src="assets/logo.webp" alt="shinpi logo" width="80">
   <h1>shinpi</h1>
 
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3%2B-blue.svg" alt="License: GPL-3.0-or-later"></a>
@@ -15,7 +15,7 @@
 `shinpi` is a Linux tray application for checking device battery levels in one place. Built with Rust, Slint and FemtoVG, it provides native windows styled for KDE Plasma without a browser engine.
 
 <p align="center">
-  <img src="assets/screenshot.webp" alt="shinpi tray panel" width="39%">
+  <img src="assets/screenshot.webp" alt="screenshot" width="59%">
 </p>
 
 ---
@@ -31,10 +31,8 @@
 
 ---
 
-## Controls & Shortcuts
-
 <details>
-<summary>Show controls and shortcuts</summary>
+<summary><h2>Controls & Shortcuts</h2></summary>
 
 | Input | Action |
 | --- | --- |
@@ -88,7 +86,14 @@ Changing the notification toggle, threshold or repeat interval requests a fresh 
 | `AppImage` | ✅ | ❌ |
 | `Flatpak` | ✅ | ❌ |
 
-Stable releases use `X.Y.0`. Versions with a non-zero final component, such as `X.Y.1`, are automatic dependency-update prereleases.
+| Format | Native Wayland | Native X11 |
+| --- | :---: | :---: |
+| `AppImage` | ✅ | Unverified |
+| `Flatpak` | ✅ | ✅ |
+
+### Release scheme
+
+Stable releases use `X.Y.0`. Versions with a non-zero final component, such as `X.Y.1`, are automatic dependency-update prereleases. The weekly build takes the `deps` state as of Friday 20:00 Moscow time (17:00 UTC) and skips weeks without new commits.
 
 Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest), or browse [all releases](https://github.com/yrmuq/shinpi/releases). Development builds remain in the `dev` draft and are not the stable update source.
 
@@ -96,7 +101,7 @@ Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/la
 
 Requires `x86_64` Linux with `glibc` 2.39 or newer, working graphics drivers, a system D-Bus and a StatusNotifier-compatible tray. KDE Plasma is the primary desktop environment.
 
-Download `shinpi-x86_64.AppImage` from the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest). Use [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate it with the desktop. The AppImage embeds a stable GitHub Releases update source. Its matching `.zsync` supports efficient updates through Gear Lever; import the AppImage itself, not the `.zsync`.
+Download `shinpi-x86_64.AppImage` from the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest). Use [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate it with the desktop. The AppImage embeds a stable GitHub Releases update source. Its companion `.zsync` enables delta updates. Prerelease AppImages use a separate update source that offers the highest newer published version by number, including stable releases. An upgrade to stable switches to the stable source. Import the AppImage itself; Gear Lever reads its update metadata.
 
 ### Flatpak
 

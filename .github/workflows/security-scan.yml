@@ -1,0 +1,114 @@
+name: Trivy security scan
+run-name: Trivy ${{ inputs.source_sha || github.ref_name }}
+
+on:
+  schedule:
+    - cron: "0 9 * * 5"
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact dev commit for the release scan
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      require_dev_head:
+        type: boolean
+        default: false
+  push:
+    branches: [dev]
+    paths:
+      - '.github/workflows/security-scan.yml'
+      - 'packaging/security/**'
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.source_sha || (github.event_name == 'schedule' && 'deps') || github.sha }}
+          path: scan-target
+          persist-credentials: false
+      - name: Scan the exact repository checkout
+        id: source
+        env:
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+          REQUIRE_DEV_HEAD: ${{ inputs.require_dev_head || false }}
+        run: |
+          sha=$(git -C scan-target rev-parse HEAD)
+          if [ "$REQUIRE_DEV_HEAD" = true ]; then
+            test "$GITHUB_REF" = refs/heads/dev
+            test "$GITHUB_SHA" = "$REQUESTED_SHA"
+          fi
+          test -z "$REQUESTED_SHA" || test "$sha" = "$REQUESTED_SHA"
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          sh packaging/security/trivy.sh scan-target "$sha" "$RUNNER_TEMP/trivy-report"
+      - name: Report all severities and verify released fixes
+        env:
+          SCAN_SHA: ${{ steps.source.outputs.sha }}
+        run: node packaging/security/report.mjs report "$RUNNER_TEMP/trivy-report" "$SCAN_SHA" "$RUNNER_TEMP/trivy-report/findings.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always() && steps.source.outputs.sha != ''
+        with:
+          name: trivy-report
+          path: ${{ runner.temp }}/trivy-report
+          if-no-files-found: error
+  update:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: scan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: trivy-report
+          path: ${{ runner.temp }}/trivy-report
+      - name: Route verified fixes to deps
+        env:
+          GH_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
+          SCAN_SHA: ${{ needs.scan.outputs.source_sha }}
+        run: node packaging/security/update.mjs "$RUNNER_TEMP/trivy-report" "$SCAN_SHA"
+  release-gate:
+    if: inputs.source_sha != ''
+    needs: scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: trivy-report
+          path: ${{ runner.temp }}/trivy-report
+      - name: Block a release with a released high-severity fix
+        env:
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+          SCANNED_SHA: ${{ needs.scan.outputs.source_sha }}
+        run: |
+          test "$REQUESTED_SHA" = "$SCANNED_SHA"
+          jq -e 'all(.[]; (.error | not) and
+            ((.severity == "HIGH" or .severity == "CRITICAL") and .fix | not))' "$RUNNER_TEMP/trivy-report/findings.json"

@@ -70,6 +70,10 @@ impl Catalog {
             .unwrap_or_else(|| original.into())
     }
 
+    pub fn failure(&self, code: &str, message: &str, cause: impl std::fmt::Display) -> String {
+        format!("[{code}] {}", self.trf(message, &[&cause.to_string()]))
+    }
+
     pub fn labels(&self) -> Vec<slint::SharedString> {
         let mut labels = vec![
             slint::SharedString::default();
@@ -105,6 +109,12 @@ impl Catalog {
     fn message_at(&self, text: &str, depth: u8) -> String {
         if depth >= 8 {
             return text.into();
+        }
+        if let Some((code, message)) = text
+            .strip_prefix("[SHINPI-")
+            .and_then(|value| value.split_once("] "))
+        {
+            return format!("[SHINPI-{code}] {}", self.message_at(message, depth + 1));
         }
         if self.rows.values().any(|row| row.en == text) {
             return self.tr(text);

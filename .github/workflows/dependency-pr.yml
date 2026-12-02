@@ -1,0 +1,43 @@
+name: Dependency pull requests
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main, deps]
+  schedule:
+    # Also handle updates whose bot-authored changes did not emit an event.
+    - cron: "13 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: dependency-pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  route:
+    if: >-
+      (github.event_name != 'pull_request_target' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request_target' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       (github.event.pull_request.user.login == 'dependabot[bot]' ||
+        startsWith(github.event.pull_request.head.ref, 'shinpi-deps-')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/tools
+      - name: Verify the dependency PR and route it through deps
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPENDENCY_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
+          DEPENDENCY_ACTOR: ${{ vars.SHINPI_DEPENDENCY_ACTOR || github.repository_owner }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: sh packaging/dependencies/route.sh

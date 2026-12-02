@@ -4,20 +4,66 @@ on:
   push:
     branches: [dev]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact dev commit for the release scan
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: check-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
-  check:
+  pre-release:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/security-scan.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+      require_dev_head: true
+  trivy-rescan:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.base.ref == 'deps' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'shinpi-deps-trivy-')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: scan-target
+          persist-credentials: false
+      - name: Confirm the specified advisory is fixed
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          marker=$(printf '%s\n' "$PR_BODY" | sed -n 's/^<!-- shinpi-trivy:\([a-zA-Z0-9._-]*:[a-zA-Z0-9_-]*:cargo\) -->$/\1/p')
+          test -n "$marker"
+          sh packaging/security/trivy.sh scan-target "$GITHUB_SHA" "$RUNNER_TEMP/trivy-rescan"
+          node packaging/security/report.mjs rescan "$RUNNER_TEMP/trivy-rescan" "$GITHUB_SHA" "$marker"
+  check:
+    if: always() && !cancelled() && github.event_name != 'workflow_dispatch'
+    needs: trivy-rescan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Enforce dependency rescan
+        env:
+          RESCAN_RESULT: ${{ needs.trivy-rescan.result }}
+        run: test "$RESCAN_RESULT" = success || test "$RESCAN_RESULT" = skipped
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
         with:
           cache: check

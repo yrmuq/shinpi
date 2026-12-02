@@ -186,7 +186,7 @@ pub fn scan(scan: &mut Scan) {
     let api = match HidApi::new() {
         Ok(api) => api,
         Err(e) => {
-            scan.warnings.push(format!("HID: {e}"));
+            scan.warnings.push(format!("[SHINPI-HID] HID: {e}"));
             return;
         }
     };

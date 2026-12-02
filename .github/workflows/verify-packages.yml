@@ -1,0 +1,81 @@
+name: Verify published desktop packages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        format: [appimage, flatpak]
+        session: [wayland, x11]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install only the test compositors and package manager
+        env:
+          FORMAT: ${{ matrix.format }}
+          SESSION: ${{ matrix.session }}
+        run: |
+          set -- dbus-daemon
+          if [ "$SESSION" = x11 ]; then
+            set -- "$@" xvfb xauth x11-utils
+          else
+            set -- "$@" weston
+          fi
+          if [ "$FORMAT" = flatpak ]; then set -- "$@" flatpak; fi
+          sh packaging/tests/install-ci-tools.sh "$@"
+      - name: Download the published package and verify its checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORMAT: ${{ matrix.format }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP/package"
+          if [ "$FORMAT" = flatpak ]; then
+            gh release download --repo "$GITHUB_REPOSITORY" -p 'shinpi.flatpakref*'
+            sha256sum -c shinpi.flatpakref.sha256
+            flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+            flatpak install --user --noninteractive ./shinpi.flatpakref
+          else
+            gh release download --repo "$GITHUB_REPOSITORY" -p 'shinpi-x86_64.AppImage*'
+            sha256sum -c shinpi-x86_64.AppImage.sha256
+            chmod +x shinpi-x86_64.AppImage
+          fi
+      - name: Launch without the other display server
+        env:
+          FORMAT: ${{ matrix.format }}
+          SESSION: ${{ matrix.session }}
+        run: |
+          if [ "$FORMAT" = flatpak ]; then
+            package=io.github.yrmuq.shinpi
+          else
+            package="$RUNNER_TEMP/package/shinpi-x86_64.AppImage"
+          fi
+          if [ "$SESSION" = x11 ]; then
+            dbus-run-session -- xvfb-run -a sh packaging/tests/gui.sh "$FORMAT" "$SESSION" "$package"
+          else
+            dbus-run-session -- sh packaging/tests/gui.sh "$FORMAT" "$SESSION" "$package"
+          fi
+  gear-lever:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: |
+          sh packaging/tests/install-ci-tools.sh dbus-daemon flatpak xvfb xauth
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive flathub it.mijorus.gearlever
+      - name: Verify the embedded update sources with Gear Lever
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: dbus-run-session -- xvfb-run -a node packaging/tests/gear-lever.mjs
