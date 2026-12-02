@@ -1,7 +1,7 @@
 // Copyright (C) 2026 yrmuq
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::{notes, pins, Context, Result};
+use crate::{notes, Context, Result};
 use regex::Regex;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -130,10 +130,104 @@ pub fn sync_deps(context: &Context) -> Result<()> {
     Ok(())
 }
 
-pub fn prepare(context: &Context, mode: &str) -> Result<()> {
-    if !["release", "deps", "pins"].contains(&mode) {
-        return Err("Unknown release mode".into());
+fn release_tags(context: &Context) -> Result<Vec<String>> {
+    let repo = std::env::var("GITHUB_REPOSITORY")?;
+    Ok(context
+        .run(
+            "gh",
+            &[
+                "api",
+                "--paginate",
+                "--jq",
+                ".[].tag_name",
+                &format!("repos/{repo}/releases?per_page=100"),
+            ],
+        )?
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
+pub fn prepare_accepted_deps(context: &Context) -> Result<()> {
+    context.git(&[
+        "fetch",
+        "--tags",
+        "origin",
+        "refs/heads/main:refs/remotes/origin/main",
+    ])?;
+    let source = fetch_deps(context)?;
+    let expected = std::env::var("EXPECTED_DEPS_SHA").unwrap_or_default();
+    if source.is_empty()
+        || (!expected.is_empty() && expected != source)
+        || ancestor(context, &source, "origin/main")?
+    {
+        return output(&[("ready", "false")]);
     }
+    if !ancestor(context, "origin/main", &source)? {
+        return Err("Dependency prerelease requires deps to include main".into());
+    }
+    let published = release_tags(context)?;
+    context.git(&["checkout", "--detach", &source])?;
+    let [major, minor, mut patch] = version(context)?;
+    let tags = context.git(&["tag", "--list", &format!("v{major}.{minor}.*")])?;
+    let diff = context.git(&[
+        "diff",
+        "origin/main",
+        &source,
+        "--",
+        "Cargo.toml",
+        "Cargo.lock",
+        "packaging/tools/Cargo.toml",
+        ".github/workflows",
+        ".github/actions",
+        "packaging/appimage/build.sh",
+    ])?;
+    if diff.is_empty() {
+        return output(&[("ready", "false")]);
+    }
+    let body = notes::deps(&diff);
+    let body = if body.is_empty() {
+        "Dependency updates.\n".to_owned()
+    } else {
+        body
+    };
+    fs::write(context.root.join("notes.md"), body)?;
+    for tag in tags.lines().chain(published.iter().map(String::as_str)) {
+        let Ok([tag_major, tag_minor, tag_patch]) = parse_version(tag.trim_start_matches('v')) else {
+            continue;
+        };
+        if tag_major == major && tag_minor == minor {
+            patch = patch.max(tag_patch);
+        }
+    }
+    for tag in tags.lines().filter(|tag| !tag.ends_with(".0")) {
+        let commit = context.git(&["rev-list", "--parents", "-n", "1", tag])?;
+        if commit.split_whitespace().nth(1) == Some(source.as_str()) {
+            if published.iter().any(|published| published == tag) {
+                return output(&[("ready", "false")]);
+            }
+            context.git(&["checkout", "--detach", tag])?;
+            return output(&[("ready", "true"), ("version", tag.trim_start_matches('v'))]);
+        }
+    }
+    let value = format!(
+        "{major}.{minor}.{}",
+        patch.checked_add(1).ok_or("Version overflow")?
+    );
+    context.git(&["config", "user.name", "github-actions[bot]"])?;
+    context.git(&[
+        "config",
+        "user.email",
+        "41898282+github-actions[bot]@users.noreply.github.com",
+    ])?;
+    bump(context, &value)?;
+    context.git(&["add", "Cargo.toml", "Cargo.lock"])?;
+    context.git(&["commit", "-m", &format!("Version {value}")])?;
+    context.git(&["tag", "-a", &format!("v{value}"), "-F", "notes.md"])?;
+    output(&[("ready", "true"), ("version", &value)])
+}
+
+pub fn prepare(context: &Context) -> Result<()> {
     context.git(&[
         "fetch",
         "origin",
@@ -147,96 +241,37 @@ pub fn prepare(context: &Context, mode: &str) -> Result<()> {
         "user.email",
         "41898282+github-actions[bot]@users.noreply.github.com",
     ])?;
-    let mut old_deps = String::new();
-    let (value, body) = if mode == "release" {
-        let parents = context.git(&["rev-list", "--parents", "-n", "1", "HEAD"])?;
-        let parents: Vec<_> = parents.split_whitespace().collect();
-        if parents.len() != 3
-            || context.git(&["log", "-1", "--format=%s"])? != "Merge branch 'dev'"
-            || !ancestor(context, parents[2], "origin/dev")?
-        {
-            return output(&[("ready", "false")]);
-        }
-        if !fetch_deps(context)?.is_empty() && !ancestor(context, "origin/deps", "origin/dev")? {
-            return Err("Release blocked: merge deps into dev and test those updates first".into());
-        }
-        let [major, minor, _] = version(context)?;
-        let stable = context.git(&[
-            "tag",
-            "--merged",
-            "HEAD",
-            "--list",
-            "v*.*.0",
-            "--sort=-version:refname",
-        ])?;
-        let range = stable
-            .lines()
-            .next()
-            .map(|base| format!("{base}..HEAD"))
-            .unwrap_or("HEAD".to_owned());
-        let subjects = context.git(&["log", "--format=%s", &range])?;
-        (
-            format!(
-                "{major}.{}.0",
-                minor.checked_add(1).ok_or("Version overflow")?
-            ),
-            notes::commits(&subjects),
-        )
-    } else {
-        let candidate = context.git(&["rev-parse", "HEAD"])?;
-        old_deps = fetch_deps(context)?;
-        let base = if old_deps.is_empty() {
-            "origin/main"
-        } else {
-            old_deps.as_str()
-        };
-        context.git(&["checkout", "--detach", base])?;
-        merge_main(context)?;
-        if mode == "deps" {
-            context.git(&[
-                "merge",
-                "--no-ff",
-                &candidate,
-                "-m",
-                "Merge dependency updates",
-            ])?;
-        } else {
-            if !pins::update(context)? {
-                return output(&[("ready", "false")]);
-            }
-            context.git(&["add", "packaging/appimage/build.sh"])?;
-            context.git(&["commit", "-m", "Update the pinned appimagetool"])?;
-        }
-        let [major, minor, mut patch] = version(context)?;
-        for tag in context
-            .git(&["tag", "--list", &format!("v{major}.{minor}.*")])?
-            .lines()
-        {
-            if let Ok([tag_major, tag_minor, tag_patch]) =
-                parse_version(tag.trim_start_matches('v'))
-            {
-                if tag_major == major && tag_minor == minor {
-                    patch = patch.max(tag_patch);
-                }
-            }
-        }
-        let diff = context.git(&[
-            "diff",
-            "origin/main",
-            "--",
-            "Cargo.toml",
-            "Cargo.lock",
-            ".github",
-            "packaging/appimage/build.sh",
-        ])?;
-        (
-            format!(
-                "{major}.{minor}.{}",
-                patch.checked_add(1).ok_or("Version overflow")?
-            ),
-            notes::deps(&diff),
-        )
-    };
+    let parents = context.git(&["rev-list", "--parents", "-n", "1", "HEAD"])?;
+    let parents: Vec<_> = parents.split_whitespace().collect();
+    if parents.len() != 3
+        || context.git(&["log", "-1", "--format=%s"])? != "Merge branch 'dev'"
+        || !ancestor(context, parents[2], "origin/dev")?
+    {
+        return output(&[("ready", "false")]);
+    }
+    if !fetch_deps(context)?.is_empty() && !ancestor(context, "origin/deps", "HEAD")? {
+        return Err("Release blocked: merge deps into dev and test those updates first".into());
+    }
+    let [major, minor, _] = version(context)?;
+    let stable = context.git(&[
+        "tag",
+        "--merged",
+        "HEAD",
+        "--list",
+        "v*.*.0",
+        "--sort=-version:refname",
+    ])?;
+    let range = stable
+        .lines()
+        .next()
+        .map(|base| format!("{base}..HEAD"))
+        .unwrap_or("HEAD".to_owned());
+    let subjects = context.git(&["log", "--format=%s", &range])?;
+    let value = format!(
+        "{major}.{}.0",
+        minor.checked_add(1).ok_or("Version overflow")?
+    );
+    let body = notes::commits(&subjects);
     if body.trim().is_empty() {
         return Err("Release notes are empty".into());
     }
@@ -252,15 +287,11 @@ pub fn prepare(context: &Context, mode: &str) -> Result<()> {
     context.git(&["add", "Cargo.toml", "Cargo.lock"])?;
     context.git(&["commit", "-m", &format!("Version {value}")])?;
     context.git(&["tag", "-a", &tag, "-F", "notes.md"])?;
-    output(&[
-        ("ready", "true"),
-        ("version", &value),
-        ("old_deps", &old_deps),
-    ])
+    output(&[("ready", "true"), ("version", &value)])
 }
 
-pub fn publish(context: &Context, mode: &str, value: &str, old_deps: &str) -> Result<()> {
-    if !["release", "deps", "pins"].contains(&mode) {
+pub fn publish(context: &Context, mode: &str, value: &str) -> Result<()> {
+    if !["release", "accepted-deps"].contains(&mode) {
         return Err("Unknown release mode".into());
     }
     if version(context)? != parse_version(value)? {
@@ -282,15 +313,11 @@ pub fn publish(context: &Context, mode: &str, value: &str, old_deps: &str) -> Re
             &tag_ref,
         ])?;
     } else {
-        // The lease rejects concurrent writers; the prepared history retains old deps.
-        context.git(&[
-            "push",
-            "--atomic",
-            &format!("--force-with-lease=refs/heads/deps:{old_deps}"),
-            "origin",
-            "HEAD:refs/heads/deps",
-            &tag_ref,
-        ])?;
+        let source = context.git(&["rev-parse", "HEAD^"])?;
+        if fetch_deps(context)? != source {
+            return Err("Dependency branch changed during the prerelease build".into());
+        }
+        context.git(&["push", "origin", &tag_ref])?;
     }
     let mut assets = Vec::new();
     for entry in fs::read_dir(context.root.join("dist"))? {

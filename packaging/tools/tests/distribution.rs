@@ -176,6 +176,7 @@ case "$1" in
             *'/actions/workflows/dev.yml/runs?'*) cat "$STUB_DIR/runs.json" ;;
             *'/git/ref/heads/dev'*) cat "$STUB_DIR/ref.json" ;;
             *'/assets '*) cat "$STUB_DIR/assets.json" ;;
+            *'--jq .[].tag_name'*'/releases?'*) jq -r '.[].tag_name' "$STUB_DIR/releases.json" ;;
             *'/releases?'*) cat "$STUB_DIR/releases.json" ;;
             *) exit 2 ;;
         esac
@@ -251,72 +252,42 @@ fn other_merge_does_not_publish() {
 }
 
 #[test]
-fn dependencies_accumulate_preserve_main_dev_and_reject_concurrent_publication() {
+fn accepted_dependency_prerelease_reserves_versions_and_leaves_branches_untouched() {
     let fixture = Fixture::repository();
     let stable = fixture.git(&["rev-parse", "main"]);
     let dev = fixture.git(&["rev-parse", "dev"]);
+    let source = pending_dependency(&fixture);
+    fixture.git(&["tag", "v0.1.3", &stable]);
     fixture.write(
-        "Cargo.toml",
-        &fixture
-            .read("Cargo.toml")
-            .replace("example = \"1\"", "example = \"2\""),
+        "releases.json",
+        r#"[{"tag_name":"v0.1.5","draft":false,"prerelease":true}]"#,
     );
+    fixture.run(&["prepare", "accepted-deps"]);
+    assert!(fixture.read("output").ends_with("version=0.1.6\n"));
+    assert_eq!(fixture.git(&["rev-parse", "HEAD^"]), source);
+    fixture.run(&["publish", "accepted-deps", "0.1.6"]);
+    assert_eq!(fixture.git(&["rev-parse", "origin/main"]), stable);
+    assert_eq!(fixture.git(&["rev-parse", "origin/dev"]), dev);
+    assert_eq!(fixture.git(&["rev-parse", "origin/deps"]), source);
+    assert!(fixture.read("gh.log").contains("--prerelease --latest=false"));
+
+    fixture.run(&["prepare", "accepted-deps"]);
+    assert!(fixture.read("output").ends_with("version=0.1.6\n"));
     fixture.write(
-        "Cargo.lock",
-        &fixture
-            .read("Cargo.lock")
-            .replace("version = \"1.0.0\"", "version = \"2.0.0\""),
+        "releases.json",
+        r#"[{"tag_name":"v0.1.5","draft":false},{"tag_name":"v0.1.6","draft":false}]"#,
     );
-    fixture.commit("Update example");
-    fixture.run(&["prepare", "deps"]);
-    fixture.run(&["publish", "deps", "0.1.1", ""]);
-    fixture.git(&["checkout", "--detach", &stable]);
+    fixture.run(&["prepare", "accepted-deps"]);
+    assert!(fixture.read("output").ends_with("ready=false\n"));
+
+    fixture.git(&["checkout", "deps"]);
     fixture.write(".github/workflows/test.yml", "uses: actions/checkout@v5\n");
-    fixture.commit("Update actions");
-    fixture.run(&["prepare", "deps"]);
-    assert!(fixture.read("output").contains("version=0.1.2"));
-    assert!(fixture.read("Cargo.toml").contains("example = \"2\""));
-    assert!(fixture.read(".github/workflows/test.yml").contains("@v5"));
-    let outputs = fixture.read("output");
-    let old_deps = outputs
-        .lines()
-        .rev()
-        .find_map(|line| line.strip_prefix("old_deps="))
-        .unwrap();
-    fixture.run(&["publish", "deps", "0.1.2", old_deps]);
-    assert_eq!(
-        fixture
-            .git(&["ls-remote", "origin", "refs/heads/main"])
-            .split_whitespace()
-            .next()
-            .unwrap(),
-        stable
-    );
-    assert_eq!(
-        fixture
-            .git(&["ls-remote", "origin", "refs/heads/dev"])
-            .split_whitespace()
-            .next()
-            .unwrap(),
-        dev
-    );
-    assert!(fixture
-        .read("gh.log")
-        .contains("--prerelease --latest=false"));
-    let published = fixture.git(&["rev-parse", "HEAD"]);
-    fixture.write(".github/concurrent", "another writer");
-    fixture.commit("Fix another dependency");
-    let concurrent = fixture.git(&["rev-parse", "HEAD"]);
-    fixture.git(&["push", "origin", "HEAD:refs/heads/deps"]);
-    fixture.git(&["checkout", "--detach", &published]);
-    fixture.fails(&["publish", "deps", "0.1.2", &published], "stale info");
-    assert_eq!(
-        fixture
-            .git(&["ls-remote", "origin", "refs/heads/deps"])
-            .split_whitespace()
-            .next()
-            .unwrap(),
-        concurrent
+    fixture.commit("Update action");
+    fixture.git(&["push", "origin", "deps"]);
+    fixture.git(&["checkout", "--detach", "v0.1.6"]);
+    fixture.fails(
+        &["publish", "accepted-deps", "0.1.6"],
+        "Dependency branch changed",
     );
 }
 
@@ -436,19 +407,13 @@ fn deps_sync_stops_on_non_version_conflicts_without_overwriting_remote() {
 }
 
 #[test]
-fn new_dependency_update_retains_pending_changes_after_main_advances() {
+fn retry_accepts_deps_that_already_points_to_the_release_merge() {
     let fixture = Fixture::repository();
-    let pending = pending_dependency(&fixture);
-    fixture.write(".github/main.txt", "main advanced");
-    fixture.commit("Fix main");
+    fixture.git(&["merge", "--no-ff", "dev", "-m", "Merge branch 'dev'"]);
     fixture.git(&["push", "origin", "main"]);
-    fixture.git(&["checkout", "--detach", "main"]);
-    fixture.write(".github/workflows/test.yml", "uses: actions/checkout@v5\n");
-    fixture.commit("Update action");
-    fixture.run(&["prepare", "deps"]);
-    fixture.git(&["merge-base", "--is-ancestor", &pending, "HEAD"]);
-    assert!(fixture.read("Cargo.toml").contains("example = \"2\""));
-    assert!(fixture.read(".github/workflows/test.yml").contains("@v5"));
+    fixture.run(&["sync-deps"]);
+    fixture.run(&["prepare", "release"]);
+    assert!(fixture.read("output").ends_with("version=0.2.0\n"));
 }
 
 #[test]

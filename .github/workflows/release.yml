@@ -81,4 +81,13 @@ jobs:
         run: target/debug/shinpi-tools sync-dev
       - name: Bring deps forward without adopting its pending updates
         if: ${{ !cancelled() && steps.prepare.outcome != 'skipped' }}
-        run: '"$SHINPI_TOOLS" sync-deps'
+        env:
+          GH_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
+        run: |
+          if [ -n "$GH_TOKEN" ]; then
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+            export GIT_CONFIG_VALUE_0=
+            gh auth setup-git
+          fi
+          "$SHINPI_TOOLS" sync-deps

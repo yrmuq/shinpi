@@ -82,10 +82,12 @@ pub fn deps(diff: &str) -> String {
                     }
                 }
             } else if path == "packaging/appimage/build.sh" {
-                if let (Some(old), Some(new)) = (tool(&minus), tool(&plus)) {
-                    if old != new {
-                        pairs.insert(("appimagetool".to_owned(), old, new));
-                    }
+                let change = tool(&minus)
+                    .zip(tool(&plus))
+                    .filter(|(old, new)| old != new)
+                    .or_else(|| tool_digest(&minus).zip(tool_digest(&plus)));
+                if let Some((old, new)) = change.filter(|(old, new)| old != new) {
+                    pairs.insert(("appimagetool".to_owned(), old, new));
                 }
             }
         }
@@ -120,6 +122,13 @@ fn tool(body: &str) -> Option<String> {
         .unwrap()
         .captures(body)
         .map(|found| found[1].to_owned())
+}
+
+fn tool_digest(body: &str) -> Option<String> {
+    Regex::new(r#"(?m)^TOOL_SHA="([a-f0-9]{64})"$"#)
+        .unwrap()
+        .captures(body)
+        .map(|found| found[1][..12].to_owned())
 }
 
 fn lock_pairs(body: &str) -> Vec<(String, String, String)> {

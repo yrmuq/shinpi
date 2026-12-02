@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/icon.svg" alt="shinpi logo" width="80">
+  <img src="assets/logo.webp" alt="shinpi logo" width="80">
   <h1>shinpi</h1>
 
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3%2B-blue.svg" alt="License: GPL-3.0-or-later"></a>
@@ -15,7 +15,7 @@
 `shinpi` is a Linux tray application for checking device battery levels in one place. Built with Rust, Slint and FemtoVG, it provides native windows styled for KDE Plasma without a browser engine.
 
 <p align="center">
-  <img src="assets/screenshot.webp" alt="shinpi tray panel" width="39%">
+  <img src="assets/screenshot.webp" alt="screenshot" width="59%">
 </p>
 
 ---
@@ -31,10 +31,8 @@
 
 ---
 
-## Controls & Shortcuts
-
 <details>
-<summary>Show controls and shortcuts</summary>
+<summary><h2>Controls & Shortcuts</h2></summary>
 
 | Input | Action |
 | --- | --- |
@@ -87,6 +85,13 @@ Changing the notification toggle, threshold or repeat interval requests a fresh 
 | --- | :---: | :---: |
 | `AppImage` | ✅ | ❌ |
 | `Flatpak` | ✅ | ❌ |
+
+| Format | Native Wayland | Native X11 |
+| --- | :---: | :---: |
+| `AppImage` | Unverified | Unverified |
+| `Flatpak` | Unverified | Unverified |
+
+### Release scheme
 
 Stable releases use `X.Y.0`. Versions with a non-zero final component, such as `X.Y.1`, are automatic dependency-update prereleases.
 

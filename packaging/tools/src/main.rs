@@ -12,9 +12,9 @@ fn run() -> Result<()> {
         root: std::env::current_dir()?,
     };
     match args.as_slice() {
-        ["prepare", mode] => flow::prepare(&context, mode),
-        ["publish", mode, version] => flow::publish(&context, mode, version, ""),
-        ["publish", mode, version, old_deps] => flow::publish(&context, mode, version, old_deps),
+        ["prepare", "accepted-deps"] => flow::prepare_accepted_deps(&context),
+        ["prepare", "release"] => flow::prepare(&context),
+        ["publish", mode, version] => flow::publish(&context, mode, version),
         ["sync-dev"] => flow::sync_dev(&context),
         ["sync-deps"] => flow::sync_deps(&context),
         ["dev-needed"] => draft::needed(&context),

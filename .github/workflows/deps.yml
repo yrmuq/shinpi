@@ -1,13 +1,15 @@
 name: Dependency prerelease
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-    branches: [main]
+  push:
+    branches: [deps]
+  schedule:
+    # Reconcile merges made using GITHUB_TOKEN, which do not emit workflow runs.
+    - cron: "23 * * * *"
+  workflow_dispatch:
 
 permissions:
   contents: write
-  pull-requests: write
 
 concurrency:
   group: dependency-prerelease
@@ -15,21 +17,21 @@ concurrency:
 
 jobs:
   prerelease:
-    if: >-
-      github.actor == 'dependabot[bot]' &&
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: main
           fetch-depth: 0
       - uses: ./.github/actions/tools
-      - name: Accumulate dependency updates and prepare prerelease
+      - name: Prepare prerelease from accepted dependencies
         id: prepare
-        run: '"$SHINPI_TOOLS" prepare deps'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_DEPS_SHA: ${{ github.event_name == 'push' && github.sha || '' }}
+        run: '"$SHINPI_TOOLS" prepare accepted-deps'
       - uses: ./.github/actions/setup
         if: steps.prepare.outputs.ready == 'true'
         with:
@@ -45,18 +47,10 @@ jobs:
         run: sh packaging/flatpak/prepare.sh prerelease
       - name: Build and check distribution packages
         if: steps.prepare.outputs.ready == 'true'
-        run: |
-          sh packaging/release/build.sh prerelease
+        run: sh packaging/release/build.sh prerelease
       - name: Publish dependency prerelease
         if: steps.prepare.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.prepare.outputs.version }}
-          OLD_DEPS: ${{ steps.prepare.outputs.old_deps }}
-        run: target/debug/shinpi-tools publish deps "$VERSION" "$OLD_DEPS"
-      - name: Close the stored Dependabot pull request
-        if: steps.prepare.outputs.ready == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: gh pr close "$PR_NUMBER" --repo "$GITHUB_REPOSITORY"
+        run: target/debug/shinpi-tools publish accepted-deps "$VERSION"
