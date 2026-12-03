@@ -23,7 +23,7 @@
 - `.github/workflows/dependency-pr.yml`, `packaging/dependencies/route.sh`, `packaging/tools/src/advisories.rs` — перенос PR зависимостей из `main`, проверка покрытия advisory и auto-merge в `deps` после обязательной проверки.
 - `.github/workflows/pins.yml`, `packaging/dependencies/pin.sh` — PR с новым закреплённым appimagetool в `deps`.
 - `.github/workflows/deps.yml`, `packaging/dependencies/weekly.mjs` — выбор состояния `deps` на пятницу по журналу GitHub, сборка недельного предрелиза и хранение зарезервированной версии и SHA в тегах.
-- `.github/workflows/security-scan.yml`, `packaging/security/` — недельное сканирование `deps`, свежий скан точного SHA перед релизом, проверка источников исправлений и PR для Cargo.
+- `.github/workflows/trivy.yml`, `.github/workflows/trivy-scheduled.yml`, `packaging/security/` — изолированные сканы PR и релизов, недельная проверка `deps`, временные исключения и PR для исправлений Cargo.
 - `.github/workflows/appimage-updates.yml`, `packaging/appimage/publish-index.mjs` — общий канал zsync предрелизов с выбором по номеру релиза и сохранением подписанного репозитория Flatpak.
 - `.github/workflows/verify-packages.yml`, `packaging/tests/` — запуск опубликованного AppImage и Flatpak в отдельных Wayland/X11 сессиях и проверки реальных обновлений через Gear Lever.
 - `.github/actions/setup/`, `packaging/check.sh` — общие библиотеки, Rust, кеш и проверки для CI.

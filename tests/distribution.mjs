@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { highestPublished, verifyControl } from '../packaging/appimage/publish-index.mjs';
 import { weeklySource } from '../packaging/dependencies/weekly.mjs';
-import { scanFindings } from '../packaging/security/report.mjs';
+import { matchedWaivers, scanFindings } from '../packaging/security/report.mjs';
+import { removableWaivers } from '../packaging/security/waivers.mjs';
 
 const asset = 'shinpi-x86_64.AppImage';
 const releases = (tag_name, prerelease, draft = false) => ({
@@ -68,3 +70,55 @@ test('a report must cover the selected commit and include the Cargo package targ
         await rm(directory, { recursive: true, force: true });
     }
 });
+
+test('only active native matches waive a finding, and obsolete entries are cleaned separately', () => {
+    const now = Date.parse('2026-12-03T12:00:00Z');
+    const active = { id: 'TEST-1', expired_at: '2026-12-05', statement: 'Scoped test waiver' };
+    const expired = { ...active, expired_at: '2026-12-03' };
+    const obsolete = { ...active, id: 'TEST-2' };
+    const finding = { id: active.id, package: 'crate', installed: '1.0.0',
+        target: 'Cargo.lock', platform: 'cargo' };
+    const otherScope = { ...finding, target: 'tools/Cargo.lock' };
+    const modified = { Type: 'vulnerability', Status: 'ignored', Statement: 'shinpi-waiver:0',
+        Finding: { VulnerabilityID: active.id, PkgName: 'crate', InstalledVersion: '1.0.0' } };
+    const gate = { SchemaVersion: 2, Results: [{ Type: 'cargo', Target: 'Cargo.lock',
+        Packages: [{}], ExperimentalModifiedFindings: [modified] }] };
+
+    assert.deepEqual([...matchedWaivers([finding, otherScope], [active], gate, now)], [[finding, active]]);
+    assert.equal(matchedWaivers([finding], [expired], gate, now).size, 0);
+    assert.throws(() => matchedWaivers([otherScope], [active], gate, now), /absent from the complete scan/);
+    assert.deepEqual(removableWaivers([active, expired, obsolete], [finding], now), [1, 2]);
+});
+
+test('native Trivy matches the policy scope and keeps the original finding visible',
+    { skip: process.env.SHINPI_TEST_TRIVY !== 'true' }, async () => {
+        const directory = await mkdtemp(join(tmpdir(), 'shinpi-native-waiver-'));
+        try {
+            const vulnerability = { VulnerabilityID: 'TEST-1', PkgName: 'crate',
+                InstalledVersion: '1.0.0', Severity: 'HIGH' };
+            const raw = { SchemaVersion: 2, Results: ['Cargo.lock', 'tools/Cargo.lock'].map(Target => ({
+                Target, Class: 'lang-pkgs', Type: 'cargo', Packages: [{ Name: 'crate', Version: '1.0.0' }],
+                Vulnerabilities: [vulnerability],
+            })) };
+            const until = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+            const policy = { vulnerabilities: [{ id: 'TEST-1', paths: ['Cargo.lock'],
+                expired_at: until, statement: 'Scoped test waiver' }] };
+            const policyFile = join(directory, 'policy.yaml');
+            const source = join(directory, 'trivy.json');
+            const normalized = join(directory, 'gate-policy.yaml');
+            const output = join(directory, 'gate.json');
+            await writeFile(policyFile, JSON.stringify(policy));
+            await writeFile(source, JSON.stringify(raw));
+            execFileSync(process.execPath, ['packaging/security/waivers.mjs', 'prepare',
+                policyFile, directory, normalized]);
+            execFileSync('trivy', ['convert', '--format', 'json', '--show-suppressed',
+                '--ignorefile', normalized, '--output', output, source]);
+            const findings = raw.Results.map(result => ({ id: 'TEST-1', package: 'crate',
+                installed: '1.0.0', target: result.Target, platform: 'cargo' }));
+            const gate = JSON.parse(await readFile(output, 'utf8'));
+            assert.deepEqual([...matchedWaivers(findings, policy.vulnerabilities, gate).keys()], [findings[0]]);
+            assert.deepEqual(JSON.parse(await readFile(source, 'utf8')), raw);
+        } finally {
+            await rm(directory, { recursive: true, force: true });
+        }
+    });

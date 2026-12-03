@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scanFindings, releasedFix } from './report.mjs';
+import { scanFindings, releasedFix, activeWaivers } from './report.mjs';
 
 const [report, expected] = process.argv.slice(2);
 const repo = process.env.GITHUB_REPOSITORY;
@@ -18,11 +18,17 @@ function versions(lock, name) {
         .map(entry => entry.match(/^version = "([^"]+)"$/m)?.[1]);
 }
 
-const findings = await scanFindings(report, expected);
+const allFindings = await scanFindings(report, expected);
+const waivers = await activeWaivers(report, allFindings);
+const findings = allFindings.filter(item => !waivers.has(item));
 if (!findings.some(item => item.fixed)) process.exit(0);
 if (!process.env.GH_TOKEN) throw new Error('Missing SHINPI_DEPENDENCY_TOKEN');
 run('git', ['fetch', 'origin', 'refs/heads/deps:refs/remotes/origin/deps']);
 const base = run('git', ['rev-parse', 'origin/deps']);
+if (base !== expected) {
+    console.log('deps advanced since the scan. Trivy will rescan before proposing changes.');
+    process.exit(0);
+}
 const lock = run('git', ['show', `${base}:Cargo.lock`]);
 const listing = run('gh', ['api', '--paginate', `repos/${repo}/pulls?state=open&base=deps&per_page=100`,
     '--jq', '.[] | {number, headRefName: .head.ref}']);

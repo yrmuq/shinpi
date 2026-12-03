@@ -1,9 +1,9 @@
 name: Dependency pull requests
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, edited]
-    branches: [main, deps]
+  workflow_run:
+    workflows: [Check]
+    types: [completed]
   schedule:
     # Also handle updates whose bot-authored changes did not emit an event.
     - cron: "13 * * * *"
@@ -14,17 +14,18 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: dependency-pr-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  group: dependency-pr
+  queue: max
 
 jobs:
   route:
     if: >-
-      (github.event_name != 'pull_request_target' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'pull_request_target' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       (github.event.pull_request.user.login == 'dependabot[bot]' ||
-        startsWith(github.event.pull_request.head.ref, 'shinpi-deps-')))
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.path == '.github/workflows/check.yml' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -39,5 +40,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEPENDENCY_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
           DEPENDENCY_ACTOR: ${{ vars.SHINPI_DEPENDENCY_ACTOR || github.repository_owner }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CHECKED_HEAD: ${{ github.event.workflow_run.head_sha }}
         run: sh packaging/dependencies/route.sh
