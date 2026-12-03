@@ -49,7 +49,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
             // Trivy does not use statement for filtering, so carry the exact entry index in it.
             writeFileSync(argument, JSON.stringify({
                 vulnerabilities: entries.map((entry, index) => ({
-                    ...entry, statement: `shinpi-waiver:${index}`,
+                    ...entry, expired_at: new Date(expiry(entry)).toISOString(), statement: `shinpi-waiver:${index}`,
                 })),
             }));
         }
