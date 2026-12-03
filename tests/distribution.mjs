@@ -96,10 +96,13 @@ test('native Trivy matches the policy scope and keeps the original finding visib
         try {
             const vulnerability = { VulnerabilityID: 'TEST-1', PkgName: 'crate',
                 InstalledVersion: '1.0.0', Severity: 'HIGH' };
-            const raw = { SchemaVersion: 2, Results: ['Cargo.lock', 'tools/Cargo.lock'].map(Target => ({
-                Target, Class: 'lang-pkgs', Type: 'cargo', Packages: [{ Name: 'crate', Version: '1.0.0' }],
-                Vulnerabilities: [vulnerability],
-            })) };
+            const raw = {
+                SchemaVersion: 2, ArtifactName: 'scan-target', ArtifactType: 'filesystem',
+                Results: ['Cargo.lock', 'tools/Cargo.lock'].map(Target => ({
+                    Target, Class: 'lang-pkgs', Type: 'cargo', Packages: [{ Name: 'crate', Version: '1.0.0' }],
+                    Vulnerabilities: [vulnerability],
+                })),
+            };
             const until = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
             const policy = { vulnerabilities: [{ id: 'TEST-1', paths: ['Cargo.lock'],
                 expired_at: until, statement: 'Scoped test waiver' }] };
