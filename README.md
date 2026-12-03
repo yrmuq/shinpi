@@ -88,7 +88,7 @@ Changing the notification toggle, threshold or repeat interval requests a fresh 
 
 | Format | Native Wayland | Native X11 |
 | --- | :---: | :---: |
-| `AppImage` | ✅ | Unverified |
+| `AppImage` | ✅ | ✅ |
 | `Flatpak` | ✅ | ✅ |
 
 ### Release scheme

@@ -39,13 +39,16 @@ route() {
     fi
     author=$(printf '%s\n' "$metadata" | jq -er '.user.login')
     head=$(printf '%s\n' "$metadata" | jq -er '.head.sha')
+    if [ -n "${CHECKED_HEAD:-}" ] && [ "$head" != "$CHECKED_HEAD" ]; then
+        return 0
+    fi
     ref=$(printf '%s\n' "$metadata" | jq -er '.head.ref')
     base=$(printf '%s\n' "$metadata" | jq -er '.base.ref')
 
     if [ "$base" = deps ]; then
         case "$author:$ref" in
             "$bot":*) ;;
-            "${DEPENDENCY_ACTOR:-}":shinpi-deps-pin-appimagetool|"${DEPENDENCY_ACTOR:-}":shinpi-deps-security-*|"${DEPENDENCY_ACTOR:-}":shinpi-deps-trivy-*)
+            "${DEPENDENCY_ACTOR:-}":shinpi-deps-pin-appimagetool|"${DEPENDENCY_ACTOR:-}":shinpi-deps-security-*|"${DEPENDENCY_ACTOR:-}":shinpi-deps-trivy-*|"${DEPENDENCY_ACTOR:-}":shinpi-deps-waivers-*)
                 test -n "${DEPENDENCY_ACTOR:-}" || return 0 ;;
             *) return 0 ;;
         esac
@@ -179,7 +182,9 @@ security() {
 if [ -n "${PR_NUMBER:-}" ]; then
     route "$PR_NUMBER"
 else
-    gh api --paginate "repos/$repo/pulls?state=open&per_page=100" --jq '.[].number' > "$scratch/prs"
+    gh api --paginate "repos/$repo/pulls?state=open&per_page=100" --jq '.[]' > "$scratch/open"
+    jq -r --arg head "${CHECKED_HEAD:-}" 'select($head == "" or .head.sha == $head) | .number' \
+        "$scratch/open" > "$scratch/prs"
     status=0
     while IFS= read -r number; do
         PR_NUMBER="$number" sh "$0" || status=1

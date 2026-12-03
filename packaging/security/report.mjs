@@ -38,9 +38,46 @@ export async function scanFindings(directory, expected) {
         return { id: item.VulnerabilityID, package: item.PkgName,
             installed: item.InstalledVersion, severity: item.Severity,
             target: result.Target, platform: result.Type,
+            path: item.PkgPath, purl: item.PkgIdentifier?.PURL,
             registry: item.PkgIdentifier?.PURL?.startsWith('pkg:cargo/'),
             fixed: item.FixedVersion ?? '' };
     }));
+}
+
+export function matchedWaivers(findings, policy, gate, now = Date.now()) {
+    if (gate.SchemaVersion !== 2 || !Array.isArray(gate.Results) ||
+        !gate.Results.some(result => result.Type === 'cargo' && result.Packages?.length)) {
+        throw new Error('Waiver evaluation did not cover Cargo.lock');
+    }
+    const key = item => JSON.stringify([item.id, item.package, item.installed, item.target,
+        item.platform, item.path, item.purl]);
+    const original = new Map(findings.map(item => [key(item), item]));
+    const waived = new Map();
+    for (const result of gate.Results) {
+        for (const item of result.ExperimentalModifiedFindings ?? []) {
+            const index = /^shinpi-waiver:(\d+)$/.exec(item.Statement)?.[1];
+            const entry = policy[index];
+            const finding = item.Finding;
+            if (item.Status !== 'ignored' || item.Type !== 'vulnerability' ||
+                !entry || entry.id !== finding?.VulnerabilityID) {
+                throw new Error('Unexpected Trivy waiver result');
+            }
+            const matched = original.get(key({ id: finding.VulnerabilityID, package: finding.PkgName,
+                installed: finding.InstalledVersion, target: result.Target, platform: result.Type,
+                path: finding.PkgPath, purl: finding.PkgIdentifier?.PURL }));
+            if (!matched) throw new Error('Waived finding was absent from the complete scan');
+            if (Date.parse(`${entry.expired_at}T00:00:00Z`) >= now) waived.set(matched, entry);
+        }
+    }
+    return waived;
+}
+
+export async function activeWaivers(directory, findings) {
+    const policy = JSON.parse(await readFile(join(directory, 'policy.json'), 'utf8'));
+    if (!Array.isArray(policy)) throw new Error('Invalid waiver metadata');
+    if (!policy.length) return new Map();
+    const gate = JSON.parse(await readFile(join(directory, 'gate.json'), 'utf8'));
+    return matchedWaivers(findings, policy, gate);
 }
 
 export async function releasedFix(finding) {
@@ -80,6 +117,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
             throw new Error(`The proposed update still has ${id} in ${name} (${platform})`);
         }
     } else {
+        const waivers = await activeWaivers(directory, findings);
         const checked = [];
         for (const item of findings) {
             let fix;
@@ -89,19 +127,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
                 checked.push({ ...item, fix: null, error: error.message });
                 continue;
             }
-            checked.push({ ...item, fix });
+            checked.push({ ...item, fix, waiver: waivers.get(item) });
         }
         const lines = checked.map(item =>
             `${item.severity} ${item.id} ${item.package} ${item.installed} (${item.platform}, ${item.target}) → ${item.fix ?? item.error ?? 'no applicable released fix'}`);
-        const summary = lines.join('\n') || 'No vulnerabilities found.';
+        const blocking = checked.filter(item => item.fix && ['HIGH', 'CRITICAL'].includes(item.severity));
+        const exceptions = [...new Set(blocking.filter(item => item.waiver).map(item => item.waiver))];
+        const summary = [lines.join('\n') || 'No vulnerabilities found.', ...exceptions.map(entry =>
+            `Waiver for ${entry.id} (expires ${entry.expired_at}): ${entry.statement.replace(/\s+/g, ' ')}`)].join('\n');
         console.log(summary);
         if (process.env.GITHUB_STEP_SUMMARY) {
             await writeFile(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`, { flag: 'a' });
         }
         if (output) await writeFile(output, JSON.stringify(checked));
         if (checked.some(item => item.error)) throw new Error('The fix verification is incomplete');
-        if (mode === 'release' && checked.some(item =>
-            item.fix && ['HIGH', 'CRITICAL'].includes(item.severity))) {
+        if (mode === 'release' && blocking.some(item => !item.waiver)) {
             throw new Error('The release has HIGH/CRITICAL vulnerabilities with released fixes');
         }
     }

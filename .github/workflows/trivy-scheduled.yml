@@ -1,0 +1,49 @@
+name: Weekly Trivy and dependency triage
+
+on:
+  schedule:
+    - cron: "0 9 * * 5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-trivy
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    uses: ./.github/workflows/trivy.yml
+    with:
+      deps_tip: true
+  update:
+    needs: scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        id: report
+        with:
+          name: trivy-report
+          path: ${{ runner.temp }}/trivy-report
+      - name: Route verified fixes to deps
+        env:
+          GH_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
+          SCAN_SHA: ${{ needs.scan.outputs.source_sha }}
+        run: node packaging/security/update.mjs "$RUNNER_TEMP/trivy-report" "$SCAN_SHA"
+      - name: Remove expired or obsolete waivers through deps
+        if: always() && !cancelled() && steps.report.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
+          SCAN_SHA: ${{ needs.scan.outputs.source_sha }}
+        run: sh packaging/security/cleanup.sh "$RUNNER_TEMP/trivy-report" "$SCAN_SHA"
