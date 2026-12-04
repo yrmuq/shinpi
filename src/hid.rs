@@ -82,21 +82,34 @@ fn compx_data(frame: &[u8], command: u8) -> Option<&[u8]> {
     Some(&frame[6..6 + usize::from(frame[5])])
 }
 
-fn compx(device: &HidDevice, pid: u16) -> Result<Reading, String> {
+fn compx_identity(pid: u16, frame: &[u8]) -> Option<Result<&'static str, String>> {
+    let &[_, _, _, _, brand, model, _, ..] = compx_data(frame, 1)? else {
+        return None;
+    };
+    Some(match (pid, brand, model) {
+        (0xf524, 7, 2 | 11) => Ok("ZAOPIN Z2"),
+        (_, 7, 5) | (0xf517, _, _) => Ok("ZAOPIN Z2 Max"),
+        _ => Err(format!(
+            "[SHINPI-HID-COMPX-IDENTITY] Unsupported CompX model (PID 0x{pid:04x}, CID {brand}, MID {model})"
+        )),
+    })
+}
+
+fn compx(device: &HidDevice, pid: u16, name: &mut String) -> Result<Reading, String> {
     let mut challenge = [0u8; 8];
     use std::io::Read;
     fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut challenge[..4]))
         .map_err(|e| e.to_string())?;
-    send(device, &compx_request(1, &challenge))?;
-    let model = receive(device, |p| {
-        compx_data(p, 1)
-            .filter(|d| d.len() >= 7)
-            .map(|d| (d[4], d[5]))
-    })?;
-    if model != (7, 5) && pid != 0xf517 {
-        return Err("ZAOPIN Z2 Max identity was not confirmed".into());
-    }
+    let request = compx_request(1, &challenge);
+    send(device, &request)?;
+    let identity = receive(device, |frame| {
+        if frame == request.as_slice() {
+            return None;
+        }
+        compx_identity(pid, frame)
+    })??;
+    *name = identity.into();
     std::thread::sleep(Duration::from_millis(10));
     send(device, &compx_request(3, &[]))?;
     if !receive(device, |p| {
@@ -155,9 +168,14 @@ fn hidpp_reply(p: &[u8], feature: u8) -> Option<u8> {
     (p.len() >= 7 && matches!(p[0], 0x10 | 0x11) && p[1..4] == [1, feature, 0x0d]).then(|| p[4])
 }
 
-fn query(device: &HidDevice, protocol: Protocol, pid: u16) -> Result<Reading, String> {
+fn query(
+    device: &HidDevice,
+    protocol: Protocol,
+    pid: u16,
+    name: &mut String,
+) -> Result<Reading, String> {
     match protocol {
-        Protocol::Compx => compx(device, pid),
+        Protocol::Compx => compx(device, pid, name),
         Protocol::V9 => {
             let mut packet = [0u8; 64];
             packet[..3].copy_from_slice(&[0x55, 0x65, 1]);
@@ -198,8 +216,17 @@ pub fn scan(scan: &mut Scan) {
         if !paths.insert(info.path().to_bytes()) {
             continue;
         }
+        let pid = info.product_id();
         let (name, kind, source) = match protocol {
-            Protocol::Compx => ("ZAOPIN Z2 Max", Kind::Mouse, "USB HID · Compx"),
+            Protocol::Compx => (
+                if pid == 0xf524 {
+                    "CompX mouse"
+                } else {
+                    "ZAOPIN Z2 Max"
+                },
+                Kind::Mouse,
+                "USB HID · Compx",
+            ),
             Protocol::Hidpp => ("Logitech G304 / G305", Kind::Mouse, "USB HID · HID++"),
             Protocol::V9 => ("MCHOSE V9 PRO", Kind::Headset, "USB HID · V9"),
             Protocol::Xbox => ("Gamepad", Kind::Gamepad, "Bluetooth HID"),
@@ -215,7 +242,7 @@ pub fn scan(scan: &mut Scan) {
         let result = info
             .open_device(&api)
             .map_err(|e| e.to_string())
-            .and_then(|device| query(&device, protocol, info.product_id()));
+            .and_then(|device| query(&device, protocol, pid, &mut row.name));
         match result {
             Ok(reading) => row.reading = reading,
             Err(error) => {
@@ -235,6 +262,30 @@ pub fn scan(scan: &mut Scan) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compx_identity_distinguishes_zaopin_z2_on_its_1k_receiver() {
+        let identity = |brand, model| compx_request(1, &[0, 0, 0, 0, brand, model, 0]);
+        for model in [2, 11] {
+            let reply = identity(7, model);
+            assert_eq!(compx_identity(0xf524, &reply), Some(Ok("ZAOPIN Z2")));
+            assert!(matches!(compx_identity(0xf527, &reply), Some(Err(_))));
+        }
+        assert_eq!(
+            compx_identity(0xf524, &identity(7, 5)),
+            Some(Ok("ZAOPIN Z2 Max"))
+        );
+        assert_eq!(
+            compx_identity(0xf517, &identity(8, 2)),
+            Some(Ok("ZAOPIN Z2 Max"))
+        );
+        assert!(matches!(
+            compx_identity(0xf524, &identity(8, 2)),
+            Some(Err(_))
+        ));
+        assert_eq!(compx_identity(0xf524, &compx_request(1, &[0; 6])), None);
+    }
+
     #[test]
     fn wire_replies_reject_echoes_corruption_and_other_requests() {
         let p = compx_request(4, &[76, 1, 0, 0]);
