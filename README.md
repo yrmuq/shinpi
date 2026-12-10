@@ -101,6 +101,8 @@ Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/la
 
 Requires `x86_64` Linux, working graphics drivers, a system D-Bus and a StatusNotifier-compatible tray. CI tests on Ubuntu 26.04 and Fedora 45. KDE Plasma is the primary desktop environment.
 
+Get the AppImage from the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest) or find an earlier build in the [release archive](https://github.com/yrmuq/shinpi/releases).
+
 Import only `shinpi-x86_64.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate it with the desktop. The AppImage embeds a GitHub Releases URL that Gear Lever can use to find the stable `.zsync` file for delta updates.
 
 ### Flatpak
