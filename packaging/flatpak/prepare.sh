@@ -12,7 +12,6 @@ gpg --export "$ID" > "$RUNNER_TEMP/shinpi.gpg"
 mkdir -p dist
 cp "$RUNNER_TEMP/shinpi.gpg" dist/shinpi.gpg
 (cd dist && sha256sum shinpi.gpg > shinpi.gpg.sha256)
-if [ "${1:-stable}" = prerelease ]; then exit 0; fi
 # Keep signed history so installed applications can update without replacing their remote.
 STATUS=$(curl -L --retry 3 -o "$RUNNER_TEMP/previous.gpg" -w '%{http_code}' https://yrmuq.github.io/shinpi/shinpi.gpg)
 case "$STATUS" in

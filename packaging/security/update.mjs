@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scanFindings, releasedFix, activeWaivers } from './report.mjs';
+import { compatibleUpdate } from '../dependencies/auto-merge.mjs';
 
 const [report, expected] = process.argv.slice(2);
 const repo = process.env.GITHUB_REPOSITORY;
@@ -23,14 +24,14 @@ const waivers = await activeWaivers(report, allFindings);
 const findings = allFindings.filter(item => !waivers.has(item));
 if (!findings.some(item => item.fixed)) process.exit(0);
 if (!process.env.GH_TOKEN) throw new Error('Missing SHINPI_DEPENDENCY_TOKEN');
-run('git', ['fetch', 'origin', 'refs/heads/deps:refs/remotes/origin/deps']);
-const base = run('git', ['rev-parse', 'origin/deps']);
+run('git', ['fetch', 'origin', 'refs/heads/main:refs/remotes/origin/main']);
+const base = run('git', ['rev-parse', 'origin/main']);
 if (base !== expected) {
-    console.log('deps advanced since the scan. Trivy will rescan before proposing changes.');
+    console.log('main advanced since the scan. Trivy will rescan before proposing changes.');
     process.exit(0);
 }
 const lock = run('git', ['show', `${base}:Cargo.lock`]);
-const listing = run('gh', ['api', '--paginate', `repos/${repo}/pulls?state=open&base=deps&per_page=100`,
+const listing = run('gh', ['api', '--paginate', `repos/${repo}/pulls?state=open&base=main&per_page=100`,
     '--jq', '.[] | {number, headRefName: .head.ref}']);
 const open = listing ? listing.split('\n').map(line => JSON.parse(line)) : [];
 const known = [];
@@ -59,26 +60,41 @@ try {
             return updated.includes(fix) && !updated.includes(item.installed);
         })) continue;
 
-        const branch = `shinpi-deps-trivy-${item.id.toLowerCase()}-${item.package.toLowerCase()}`;
+        const branch = `shinpi-trivy-${item.id.toLowerCase()}-${item.package.toLowerCase()}`;
         if (open.some(pr => pr.headRefName === branch)) continue;
         const dir = join(scratch, 'checkout');
         run('git', ['worktree', 'add', '--detach', dir, base]);
         try {
-            run('cargo', ['update', '--package', key, '--precise', fix], dir, cargoEnv);
-            const updated = versions(run('git', ['diff', '--name-only'], dir) === 'Cargo.lock'
-                ? run('cat', ['Cargo.lock'], dir) : '', item.package);
-            if (!updated.includes(fix) || updated.includes(item.installed)) {
+            const updates = ['update', '--package', key, '--precise', fix];
+            try {
+                run('cargo', updates, dir, cargoEnv);
+            } catch (error) {
+                if (compatibleUpdate(item.installed, fix)) throw error;
+                const workspace = JSON.parse(run('cargo', ['metadata', '--no-deps', '--format-version', '1'], dir, cargoEnv));
+                const owners = workspace.packages.filter(owner => owner.dependencies.some(edge =>
+                    edge.name === item.package && edge.rename === null && edge.kind === null && edge.target === null));
+                if (!owners.length) throw new Error('The required major update is constrained by an upstream dependency');
+                for (const owner of owners) {
+                    run('cargo', ['add', '--package', owner.name, `${item.package}@${fix}`], dir, cargoEnv);
+                }
+            }
+            const changed = run('git', ['diff', '--name-only'], dir).split('\n');
+            const supported = new Set(['Cargo.lock', 'Cargo.toml', 'packaging/tools/Cargo.toml']);
+            const updated = versions(run('cat', ['Cargo.lock'], dir), item.package);
+            if (!changed.includes('Cargo.lock') || changed.some(path => !supported.has(path)) ||
+                !updated.includes(fix) || updated.includes(item.installed)) {
                 throw new Error('Cargo could not apply the released fix to the affected version');
             }
-            run('git', ['add', '--', 'Cargo.lock'], dir);
+            run('git', ['add', '--', ...changed], dir);
             run('git', ['-c', 'user.name=github-actions[bot]', '-c',
                 'user.email=41898282+github-actions[bot]@users.noreply.github.com', 'commit',
                 '-m', `Fix ${item.id} in ${item.package}`], dir);
             run('gh', ['auth', 'setup-git'], dir);
             run('git', ['push', 'origin', `HEAD:refs/heads/${branch}`], dir);
-            const body = `Updates ${item.package} from ${item.installed} to ${fix} on deps.\n\n` +
-                `<!-- shinpi-trivy:${item.id}:${item.package}:${item.platform} -->`;
-            run('gh', ['pr', 'create', '--repo', repo, '--base', 'deps', '--head', branch,
+            const body = `Updates ${item.package} from ${item.installed} to ${fix} on main.\n\n` +
+                `<!-- shinpi-trivy:${item.id}:${item.package}:${item.platform} -->\n` +
+                `<!-- shinpi-trivy-versions:${item.installed}:${fix} -->`;
+            run('gh', ['pr', 'create', '--repo', repo, '--base', 'main', '--head', branch,
                 '--title', `Fix ${item.id} in ${item.package}`, '--body', body], dir);
             processed.add(key);
         } catch (error) {

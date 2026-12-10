@@ -3,16 +3,17 @@ set -eu
 ARCH=${1:?architecture required}
 CHANNEL=${2:?channel required}
 case "$ARCH" in x86_64) ;; *) exit 1 ;; esac
-case "$CHANNEL" in stable|test|prerelease) ;; *) exit 1 ;; esac
+case "$CHANNEL" in stable|test) ;; *) exit 1 ;; esac
 # Vendoring keeps the SDK build offline and tied to Cargo.lock.
 mkdir -p cargo dist
 if [ ! -d vendor ]; then
     cargo vendor --locked vendor | sed 's@directory = ".*"@directory = "/run/build/shinpi/vendor"@' > cargo/config.toml
 fi
+runtime=$(jq -er '."runtime-version"' packaging/flatpak/io.github.yrmuq.shinpi.json)
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak install --user --noninteractive --arch="$ARCH" flathub \
-    org.freedesktop.Sdk//25.08 org.freedesktop.Platform//25.08 org.freedesktop.Sdk.Extension.rust-stable//25.08
-flatpak update --user --noninteractive org.freedesktop.Sdk//25.08 org.freedesktop.Platform//25.08 org.freedesktop.Sdk.Extension.rust-stable//25.08
+    "org.freedesktop.Sdk//$runtime" "org.freedesktop.Platform//$runtime" "org.freedesktop.Sdk.Extension.rust-stable//$runtime"
+flatpak update --user --noninteractive "org.freedesktop.Sdk//$runtime" "org.freedesktop.Platform//$runtime" "org.freedesktop.Sdk.Extension.rust-stable//$runtime"
 SIGN=
 if [ "$CHANNEL" != test ]; then
     test -n "${FLATPAK_GPG_ID:-}"
@@ -24,8 +25,6 @@ flatpak-builder --user --arch="$ARCH" --force-clean --disable-rofiles-fuse \
 set --
 if [ "$CHANNEL" = stable ]; then
     set -- --repo-url=https://yrmuq.github.io/shinpi/ --gpg-keys=dist/shinpi.gpg
-elif [ "$CHANNEL" = prerelease ]; then
-    set -- --gpg-keys=dist/shinpi.gpg
 fi
 flatpak build-bundle "$@" flatpak-repo "dist/shinpi-$ARCH.flatpak" io.github.yrmuq.shinpi "$CHANNEL" --arch="$ARCH"
 (cd dist && sha256sum "shinpi-$ARCH.flatpak" > "shinpi-$ARCH.flatpak.sha256")

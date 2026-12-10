@@ -5,10 +5,10 @@ report=$(realpath "${1:?Report directory required}")
 source=${2:?Scanned SHA required}
 repo=${GITHUB_REPOSITORY:?}
 root=$(git rev-parse --show-toplevel)
-git fetch --no-tags origin refs/heads/deps:refs/remotes/origin/deps
-base=$(git rev-parse origin/deps)
+git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+base=$(git rev-parse origin/main)
 if [ "$source" != "$base" ]; then
-    printf 'deps advanced since the scan. Waiver cleanup will use the next exact report.\n'
+    printf 'main advanced since the scan. Waiver cleanup will use the next exact report.\n'
     exit 0
 fi
 git cat-file -e "$base:.trivyignore.yaml" 2>/dev/null || exit 0
@@ -24,8 +24,8 @@ trap cleanup EXIT
 node "$root/packaging/security/waivers.mjs" cleanup "$worktree/.trivyignore.yaml" "$report" "$source"
 git -C "$worktree" diff --quiet -- .trivyignore.yaml && exit 0
 
-branch="shinpi-deps-waivers-$base"
-existing=$(gh pr list --repo "$repo" --base deps --head "$branch" --state open --json number --jq '.[0].number // empty')
+branch="shinpi-waivers-$base"
+existing=$(gh pr list --repo "$repo" --base main --head "$branch" --state open --json number --jq '.[0].number // empty')
 test -z "$existing" || exit 0
 git -C "$worktree" add -- .trivyignore.yaml
 tree=$(git -C "$worktree" write-tree)
@@ -41,6 +41,6 @@ else
     gh auth setup-git
     git -C "$worktree" push origin "HEAD:refs/heads/$branch"
 fi
-gh pr create --repo "$repo" --base deps --head "$branch" \
+gh pr create --repo "$repo" --base main --head "$branch" \
     --title 'Remove expired and obsolete Trivy waivers' \
-    --body 'Removes expired waivers and advisories absent from the complete Trivy report for the current deps commit.'
+    --body 'Removes expired waivers and advisories absent from the complete Trivy report for the current main commit.'

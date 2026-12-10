@@ -1,7 +1,7 @@
 // Copyright (C) 2026 yrmuq
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use shinpi_tools::{advisories, checks, draft, flow, notes, pins, Context, Result};
+use shinpi_tools::{checks, draft, flow, notes, pins, Context, Result};
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -12,12 +12,8 @@ fn run() -> Result<()> {
         root: std::env::current_dir()?,
     };
     match args.as_slice() {
-        ["prepare", "accepted-deps"] => flow::prepare_accepted_deps(&context),
-        ["prepare", "release"] => flow::prepare(&context),
-        ["publish", mode, version] => flow::publish(&context, mode, version),
-        ["check-dependency-advisories", source] => advisories::check(&context, source, &stdin()?),
-        ["sync-dev"] => flow::sync_dev(&context),
-        ["sync-deps"] => flow::sync_deps(&context),
+        ["prepare", mode, source, before] => flow::prepare(&context, mode, source, before),
+        ["publish", mode, version, source, commit] => flow::publish(&context, mode, version, source, commit),
         ["dev-needed"] => draft::needed(&context),
         ["draft"] => draft::update(&context),
         ["pin-tool"] => { pins::update(&context)?; Ok(()) },
@@ -31,7 +27,7 @@ fn run() -> Result<()> {
             print!("{body}");
             Ok(())
         }
-        _ => Err("Expected prepare, publish, sync-dev, draft, pin-tool, check-zsync, flatpakref, check-readings or notes".into()),
+        _ => Err("Expected prepare, publish, draft, pin-tool, check-zsync, flatpakref, check-readings or notes".into()),
     }
 }
 

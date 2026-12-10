@@ -18,13 +18,30 @@ pub fn needed(context: &Context) -> Result<()> {
         let runs = runs["workflow_runs"]
             .as_array()
             .ok_or("Expected workflow runs")?;
-        built |= runs.iter().any(|run| {
-            run["head_sha"] == sha
-                && run["conclusion"] == "success"
-                && run["display_title"]
+        for run in runs {
+            if run["head_sha"] != sha
+                || run["conclusion"] != "success"
+                || !run["display_title"]
                     .as_str()
                     .is_some_and(|title| title.ends_with(&format!(" / {target}")))
-        });
+            {
+                continue;
+            }
+            let run_id = id(&run["id"])?;
+            let jobs = context.api(
+                &format!("repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"),
+                "GET",
+                None,
+            )?;
+            built = jobs["jobs"]
+                .as_array()
+                .ok_or("Expected a workflow job list")?
+                .iter()
+                .any(|job| job["name"] == "publish" && job["conclusion"] == "success");
+            if built {
+                break;
+            }
+        }
         if built || runs.len() < 100 {
             break;
         }
@@ -91,7 +108,7 @@ pub fn update(context: &Context) -> Result<()> {
     if existing.is_some_and(|release| release["draft"] != true) {
         return Err("The dev release is published; refusing to change it".into());
     }
-    let payload = json!({"tag_name":"dev", "target_commitish":commit, "name":"shinpi dev", "draft":true, "prerelease":true, "body":""});
+    let payload = json!({"tag_name":"dev", "target_commitish":commit, "name":"shinpi dev", "draft":true, "prerelease":false, "body":""});
     let release = if let Some(existing) = existing {
         context.api(
             &format!("repos/{repo}/releases/{}", id(&existing["id"])?),

@@ -8,12 +8,67 @@ pub enum Status {
     Checking,
     Current,
     Available(String),
-    Failed,
+    Failed(Failure),
 }
 
 impl Status {
     pub fn can_check(&self, automatic: bool, enabled: bool) -> bool {
         !matches!(self, Self::Checking) && (!automatic || enabled)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Failure {
+    Request,
+    Http(u16),
+    Body,
+    Decode,
+    Channel,
+    ReleaseVersion,
+    InstalledVersion,
+    Worker,
+}
+
+impl Failure {
+    pub fn message(&self, catalog: &crate::i18n::Catalog) -> String {
+        let (code, message) = match self {
+            Self::Request => (
+                "SHINPI-UPDATE-REQUEST",
+                "Could not reach GitHub to check for updates.",
+            ),
+            Self::Http(status) => {
+                return catalog.failure(
+                    "SHINPI-UPDATE-HTTP",
+                    "GitHub refused the update check with HTTP status {}.",
+                    status,
+                );
+            }
+            Self::Body => (
+                "SHINPI-UPDATE-BODY",
+                "Could not read the GitHub update response.",
+            ),
+            Self::Decode => (
+                "SHINPI-UPDATE-DECODE",
+                "Could not decode the GitHub release information.",
+            ),
+            Self::Channel => (
+                "SHINPI-UPDATE-CHANNEL",
+                "GitHub returned a release outside the stable channel.",
+            ),
+            Self::ReleaseVersion => (
+                "SHINPI-UPDATE-RELEASE-VERSION",
+                "GitHub returned an invalid release version.",
+            ),
+            Self::InstalledVersion => (
+                "SHINPI-UPDATE-INSTALLED-VERSION",
+                "Could not determine the installed application version.",
+            ),
+            Self::Worker => (
+                "SHINPI-UPDATE-WORKER",
+                "The background update check stopped unexpectedly.",
+            ),
+        };
+        format!("[{code}] {}", catalog.tr(message))
     }
 }
 
@@ -33,16 +88,16 @@ fn version(value: &str) -> Option<[u64; 3]> {
     parts.try_into().ok()
 }
 
-fn available(release: Release, current: &str) -> Result<Option<String>, ()> {
+fn available(release: Release, current: &str) -> Result<Option<String>, Failure> {
     if release.draft || release.prerelease {
-        return Err(());
+        return Err(Failure::Channel);
     }
-    let latest = version(&release.tag_name).ok_or(())?;
-    let current = version(current).ok_or(())?;
+    let latest = version(&release.tag_name).ok_or(Failure::ReleaseVersion)?;
+    let current = version(current).ok_or(Failure::InstalledVersion)?;
     Ok((latest > current).then_some(release.tag_name))
 }
 
-pub fn check() -> Result<Option<String>, ()> {
+pub fn check() -> Result<Option<String>, Failure> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
         .tls_config(
@@ -57,12 +112,15 @@ pub fn check() -> Result<Option<String>, ()> {
         .header("User-Agent", concat!("shinpi/", env!("CARGO_PKG_VERSION")))
         .header("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|_| ())?
+        .map_err(|error| match error {
+            ureq::Error::StatusCode(status) => Failure::Http(status),
+            _ => Failure::Request,
+        })?
         .body_mut()
         .read_to_string()
-        .map_err(|_| ())?;
+        .map_err(|_| Failure::Body)?;
     available(
-        serde_json::from_str(&body).map_err(|_| ())?,
+        serde_json::from_str(&body).map_err(|_| Failure::Decode)?,
         env!("CARGO_PKG_VERSION"),
     )
 }
@@ -149,10 +207,10 @@ mod tests {
             ("v0.10.0", false, false, Ok(Some("v0.10.0".into()))),
             ("v0.2.0", false, false, Ok(None)),
             ("v0.1.0", false, false, Ok(None)),
-            ("v0.3.0", true, false, Err(())),
-            ("v0.3.0", false, true, Err(())),
-            ("v0.3.0-beta.1", false, false, Err(())),
-            ("invalid", false, false, Err(())),
+            ("v0.3.0", true, false, Err(Failure::Channel)),
+            ("v0.3.0", false, true, Err(Failure::Channel)),
+            ("v0.3.0-beta.1", false, false, Err(Failure::ReleaseVersion)),
+            ("invalid", false, false, Err(Failure::ReleaseVersion)),
         ] {
             let release = Release {
                 tag_name: tag.into(),

@@ -16,22 +16,16 @@
 - `ui/app.slint` — панели устройств/уведомлений, настройки с Dev и Reset, «О программе» с таблицей компонентов и дочерние диалоги добавления/редактирования/диагностики; `slint` с `FemtoVG`.
 - `packaging/` — desktop entry и правила `udev` для поддерживаемых HID.
 - `tests/placement.mjs` — размещение у четырёх сторон панели и границ экрана, поздняя идентификация окон и исключение панелей трея из панели задач.
-- `.github/workflows/check.yml` — форматирование, Clippy, тесты и проверка CLI на `dev`.
-- `.github/workflows/dev.yml` — автоматическая проверка каждого push в `dev`, x86_64 AppImage и контрольные суммы, разовый x86_64 Flatpak в черновике `shinpi dev`.
-- `.github/workflows/release.yml` — обычный релиз после merge `dev` в `main` и возврат версии в `dev`.
-- `.github/dependabot.yml` — еженедельные PR Cargo и GitHub Actions в `deps`.
-- `.github/workflows/dependency-pr.yml`, `packaging/dependencies/route.sh`, `packaging/tools/src/advisories.rs` — перенос PR зависимостей из `main`, проверка покрытия advisory и auto-merge в `deps` после обязательной проверки.
-- `.github/workflows/pins.yml`, `packaging/dependencies/pin.sh` — PR с новым закреплённым appimagetool в `deps`.
-- `.github/workflows/deps.yml`, `packaging/dependencies/weekly.mjs` — выбор состояния `deps` на пятницу по журналу GitHub, сборка недельного предрелиза и хранение зарезервированной версии и SHA в тегах.
-- `.github/workflows/trivy.yml`, `.github/workflows/trivy-scheduled.yml`, `packaging/security/` — изолированные сканы PR и релизов, недельная проверка `deps`, временные исключения и PR для исправлений Cargo.
-- `.github/workflows/appimage-updates.yml`, `packaging/appimage/publish-index.mjs` — общий канал zsync предрелизов с выбором по номеру релиза и сохранением подписанного репозитория Flatpak.
-- `.github/workflows/verify-packages.yml`, `packaging/tests/` — запуск опубликованного AppImage и Flatpak в отдельных Wayland/X11 сессиях и проверки реальных обновлений через Gear Lever.
-- `.github/actions/setup/`, `packaging/check.sh` — общие библиотеки, Rust, кеш и проверки для CI.
-- `.github/actions/tools/` — отдельная сборка служебной утилиты до подготовки версии; кеш приложения выбирается после подготовки итогового lockfile.
-- `packaging/tools/src/flow.rs`, `notes.rs`, `pins.rs` — служебная утилита Rust: подготовка версий и описаний, публикация CI-релизов, синхронизация `dev`/`deps`, блокировка релиза с непроверенными зависимостями и обновление `appimagetool`.
-- `packaging/tools/src/draft.rs`, `checks.rs` — обновление черновика, проверка JSON показаний и zsync, создание `flatpakref`; не включаются в приложение.
-- `packaging/appimage/` — сборка и проверка запуска x86_64 AppImage, проверка zsync для пакетов с автообновлением.
-- `packaging/tools/tests/` — релиз и синхронизация веток на временных Git-репозиториях, защита публикации и черновика, контрольные суммы и закреплённые инструменты.
+- `.github/workflows/check.yml`, `dev.yml`, `appimage-smoke.yml` — проверка PR, сборка x86_64 AppImage и черновика dev, разовый Flatpak и запуск AppImage в Wayland/X11 на Ubuntu и Fedora.
+- `.github/workflows/release.yml`, `packaging/release/`, `packaging/tools/src/flow.rs` — стабильный выпуск после merge dev или по пятничной отсечке main, резервирование версий, публикация проверенных пакетов и обновление версии.
+- `.github/workflows/sync-dev.yml` — синхронизация main → dev и постановка dev-сборки.
+- `.github/dependabot.yml`, `packaging/dependencies/` — еженедельные PR Cargo, GitHub Actions и платформенных версий в main, вливание совместимых обновлений по результатам проверок.
+- `.github/workflows/trivy.yml`, `trivy-scheduled.yml`, `packaging/security/` — сканы PR и точного dev SHA, еженедельная проверка main, исправления и исключения.
+- `.github/workflows/verify-packages.yml`, `packaging/tests/` — запуск опубликованного AppImage и Flatpak в отдельных Wayland/X11 сессиях и обновление через Gear Lever.
+- `.github/actions/`, `packaging/check.sh` — инструменты выпуска, Rust, кеши и проверки для CI.
+- `packaging/tools/src/{draft,checks,pins,notes}.rs` — обновление черновика, контрольные суммы и метаданные пакетов, пин AppImage и заметки к еженедельным релизам.
+- `packaging/appimage/` — сборка x86_64 AppImage, проверка состава и стабильных метаданных zsync.
+- `packaging/tools/tests/`, `tests/distribution.mjs` — проверка выпуска, стабильных пакетов и обработки результатов Trivy.
 - `assets/icon.svg`, `assets/logo.webp`, `assets/screenshot.webp` — значок приложения, копия логотипа и настоящий скриншот настроек для README.
 
 - `packaging/flatpak/` — сборка x86_64 в Freedesktop SDK, подпись, сохранение истории и проверка репозитория обновлений GitHub Pages.

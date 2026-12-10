@@ -3,107 +3,165 @@ name: Release
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: "0 17 * * 5"
 
 permissions:
-  contents: write
-  actions: write
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
-  group: dependency-prerelease
+  group: stable-release
   queue: max
 
 jobs:
-  scan:
-    permissions:
-      contents: read
-    uses: ./.github/workflows/trivy.yml
-    with:
-      merged_dev: true
-  release:
-    needs: scan
-    if: always() && !cancelled()
-    runs-on: ubuntu-24.04
+  packages:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
     timeout-minutes: 180
-    environment:
-      name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      ready: ${{ steps.prepare.outputs.ready }}
+      version: ${{ steps.prepare.outputs.version }}
+      commit: ${{ steps.prepare.outputs.commit }}
+      source: ${{ steps.source.outputs.source }}
+      cutoff: ${{ steps.source.outputs.cutoff }}
+      mode: ${{ steps.source.outputs.mode }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: Select the release source
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo 'mode=weekly' >> "$GITHUB_OUTPUT"
+            node packaging/release/weekly.mjs
+          elif [ "$(git log -1 --format=%s)" = "Merge branch 'dev'" ]; then
+            echo 'mode=feature' >> "$GITHUB_OUTPUT"
+            echo "source=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
       - uses: ./.github/actions/tools
-      - name: Prepare release from a dev merge
-        if: needs.scan.result == 'success'
+        if: steps.source.outputs.source != ''
+      - name: Check the release trigger and reserve a version
         id: prepare
-        run: '"$SHINPI_TOOLS" prepare release'
+        if: steps.source.outputs.source != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_CUTOFF: ${{ steps.source.outputs.cutoff }}
+          MODE: ${{ steps.source.outputs.mode }}
+          SOURCE: ${{ steps.source.outputs.source }}
+          BEFORE: ${{ github.event.before }}
+        run: '"$SHINPI_TOOLS" prepare "$MODE" "$SOURCE" "$BEFORE"'
+      - name: Verify the exact pre-merge Trivy report
+        if: steps.prepare.outputs.ready == 'true' && steps.source.outputs.mode == 'feature'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ steps.source.outputs.source }}
+        run: node packaging/security/premerge.mjs "$SOURCE"
       - uses: ./.github/actions/setup
         if: steps.prepare.outputs.ready == 'true'
         with:
           cache: appimage
           flatpak: stable
-      - name: Check source
+      - name: Validate source
         if: steps.prepare.outputs.ready == 'true'
         run: sh packaging/check.sh
-      - name: Import signing key and retain the stable repository
+      - name: Import the Flatpak signing key and retain signed history
         if: steps.prepare.outputs.ready == 'true'
         env:
           FLATPAK_GPG_KEY: ${{ secrets.FLATPAK_GPG_KEY }}
         run: sh packaging/flatpak/prepare.sh
-      - name: Build and check distribution packages
+      - name: Build and verify stable packages
         if: steps.prepare.outputs.ready == 'true'
         run: |
-          sh packaging/release/build.sh stable
-      - name: Sign and validate the Flatpak repository
-        if: steps.prepare.outputs.ready == 'true'
-        run: |
+          sh packaging/release/build.sh
           sh packaging/flatpak/publish.sh
           sh packaging/flatpak/check.sh
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+          sh packaging/tests/native-flatpak.sh stable
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.prepare.outputs.ready == 'true'
-      - name: Keep the AppImage prerelease channel available during publication
+        with:
+          name: stable-packages
+          path: dist/
+          if-no-files-found: error
+      - name: Record the signed Flatpak repository checksums
         if: steps.prepare.outputs.ready == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node packaging/appimage/publish-index.mjs flatpak-repo
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        run: (cd flatpak-repo && sha256sum summary summary.sig shinpi.gpg) > "$RUNNER_TEMP/pages.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.prepare.outputs.ready == 'true'
+        with:
+          name: pages-checksums
+          path: ${{ runner.temp }}/pages.sha256
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: steps.prepare.outputs.ready == 'true'
         with:
           path: flatpak-repo
-      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
-        id: pages
-        if: steps.prepare.outputs.ready == 'true'
-      - name: Verify the deployed update repository
-        if: steps.prepare.outputs.ready == 'true'
+  smoke:
+    needs: packages
+    if: needs.packages.outputs.ready == 'true'
+    uses: ./.github/workflows/appimage-smoke.yml
+    with:
+      artifact: stable-packages
+  publish:
+    needs: [packages, smoke]
+    if: needs.packages.outputs.ready == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    concurrency:
+      group: distribution-uploads
+      queue: max
+    permissions:
+      contents: write
+      actions: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_CUTOFF: ${{ needs.packages.outputs.cutoff }}
+      MODE: ${{ needs.packages.outputs.mode }}
+      VERSION: ${{ needs.packages.outputs.version }}
+      SOURCE: ${{ needs.packages.outputs.source }}
+      COMMIT: ${{ needs.packages.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: stable-packages
+          path: dist
+      - name: Verify transferred assets before deploying
         run: |
+          cd dist
+          for manifest in *.sha256; do sha256sum -c "$manifest"; done
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: pages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pages-checksums
+          path: ${{ runner.temp }}
+      - name: Verify the deployed signed Flatpak repository
+        run: |
+          cd "$RUNNER_TEMP"
           for file in summary summary.sig shinpi.gpg; do
             curl --fail --location --retry 10 --retry-all-errors --retry-delay 5 \
-              "https://yrmuq.github.io/shinpi/$file" -o "$RUNNER_TEMP/$file"
-            cmp "flatpak-repo/$file" "$RUNNER_TEMP/$file"
+              "https://yrmuq.github.io/shinpi/$file" -o "$file"
           done
-      - name: Publish release
-        if: steps.prepare.outputs.ready == 'true'
+          sha256sum -c pages.sha256
+      - name: Publish stable release and sync versions
         env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.prepare.outputs.version }}
+          RELEASE_PUSH_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
         run: |
-          target/debug/shinpi-tools publish release "$VERSION"
-          gh workflow run appimage-updates.yml --repo "$GITHUB_REPOSITORY" --ref main
-      - name: Sync released version into dev and rebuild draft
-        if: steps.prepare.outputs.ready == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: target/debug/shinpi-tools sync-dev
-      - name: Bring deps forward without adopting its pending updates
-        if: ${{ !cancelled() }}
-        env:
-          GH_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
-        run: |
-          if [ -n "$GH_TOKEN" ]; then
-            export GIT_CONFIG_COUNT=1
-            export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
-            export GIT_CONFIG_VALUE_0=
-            gh auth setup-git
-          fi
-          "$SHINPI_TOOLS" sync-deps
+          "$SHINPI_TOOLS" publish "$MODE" "$VERSION" "$SOURCE" "$COMMIT"
+          gh workflow run sync-dev.yml --ref main -f refresh=true
+          gh workflow run verify-packages.yml --ref main -f "tag=v$VERSION"

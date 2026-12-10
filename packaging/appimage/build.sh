@@ -48,10 +48,7 @@ cp "$ROOT/assets/icon.svg" "$ROOT/assets/logo.webp" "$ROOT/assets/screenshot.web
 ldd "$BIN" | awk '/=>/ { print $3 }' | while read -r lib; do
     [ -f "$lib" ] || continue
     base=$(basename "$lib")
-    case "$base" in
-        libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|libutil.so*|ld-linux*) continue ;;
-        libGL.so*|libEGL.so*|libGLdispatch.so*|libGLX.so*|libOpenGL.so*|libGLESv2.so*|libGLX_mesa.so*|libEGL_mesa.so*|libglapi.so*|libdrm.so*|libgbm.so*|libgallium*.so*|libwayland-*.so*|libxkbcommon*.so*) continue ;;
-    esac
+    if sh "$PACK/excluded-library.sh" "$base"; then continue; fi
     cp -L "$lib" "$APPDIR/usr/lib/$base"
 done
 # Slint loads its X11 keyboard support at runtime, so ldd does not see it.
@@ -65,7 +62,7 @@ for soname in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
 done
 find "$APPDIR/usr/lib" -type f -printf '%f\n' | sort > "$APPDIR/usr/share/doc/shinpi/LIBS.txt"
 mkdir -p "$APPDIR/usr/share/doc/shinpi/system-licenses"
-for package in libfontconfig1 libfreetype6 libpng16-16t64 libbrotli1 libexpat1 libbz2-1.0 zlib1g libgcc-s1 libstdc++6 libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1; do
+for package in libpng16-16t64 libbrotli1 libbz2-1.0 libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1; do
     if [ -f "/usr/share/doc/$package/copyright" ]; then
         cp -L "/usr/share/doc/$package/copyright" "$APPDIR/usr/share/doc/shinpi/system-licenses/$package"
     fi

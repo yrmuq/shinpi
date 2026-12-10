@@ -48,6 +48,7 @@ pub fn bump(context: &Context, value: &str) -> Result<()> {
     let lock_new = locked.replace(&lockfile, replacement.as_str());
     fs::write(cargo, cargo_new.as_bytes())?;
     fs::write(lock, lock_new.as_bytes())?;
+    fs::write(context.root.join("VERSION"), format!("{value}\n"))?;
     Ok(())
 }
 
@@ -65,415 +66,402 @@ fn ancestor(context: &Context, first: &str, second: &str) -> Result<bool> {
     context.succeeds("git", &["merge-base", "--is-ancestor", first, second])
 }
 
-fn fetch_deps(context: &Context) -> Result<String> {
-    let remote = context.git(&["ls-remote", "origin", "refs/heads/deps"])?;
-    let sha = remote.split_whitespace().next().unwrap_or("").to_owned();
-    if !sha.is_empty() {
-        context.git(&[
-            "fetch",
-            "origin",
-            "refs/heads/deps:refs/remotes/origin/deps",
-        ])?;
-    }
-    Ok(sha)
-}
+const MAIN: &str = "refs/remotes/origin/main";
+const VERSION_FILES: &[&str] = &["Cargo.toml", "Cargo.lock", "VERSION"];
 
-fn merge_main(context: &Context) -> Result<()> {
-    if ancestor(context, "origin/main", "HEAD")? {
-        return Ok(());
-    }
-    if ancestor(context, "HEAD", "origin/main")? {
-        context.git(&["merge", "--ff-only", "origin/main"])?;
-        return Ok(());
-    }
-    let manifest: toml::Value = toml::from_str(&context.git(&["show", "origin/main:Cargo.toml"])?)?;
-    let value = manifest["package"]["version"]
-        .as_str()
-        .ok_or("Missing main version")?;
-    // Normalize only the application version; preserve dependency edits in both files.
-    bump(context, value)?;
-    context.git(&["add", "Cargo.toml", "Cargo.lock"])?;
-    if !context.succeeds("git", &["diff", "--cached", "--quiet"])? {
-        context.git(&["commit", "-m", "Keep the main application version on deps"])?;
-    }
-    if let Err(error) = context.git(&[
-        "merge",
-        "--no-ff",
-        "origin/main",
-        "-m",
-        "Merge main into deps",
-    ]) {
-        context.git(&["merge", "--abort"])?;
-        return Err(format!("Dependency synchronization stopped on a conflict: {error}").into());
-    }
+fn configure_identity(context: &Context) -> Result<()> {
+    context.git(&["config", "user.name", "github-actions[bot]"])?;
+    context.git(&[
+        "config",
+        "user.email",
+        "41898282+github-actions[bot]@users.noreply.github.com",
+    ])?;
     Ok(())
 }
 
-pub fn sync_deps(context: &Context) -> Result<()> {
-    context.git(&[
-        "fetch",
-        "origin",
-        "refs/heads/main:refs/remotes/origin/main",
-    ])?;
-    let previous = fetch_deps(context)?;
-    context.git(&[
-        "checkout",
-        "--detach",
-        if previous.is_empty() {
-            "origin/main"
-        } else {
-            &previous
-        },
-    ])?;
-    merge_main(context)?;
-    context.git(&["push", "origin", "HEAD:refs/heads/deps"])?;
-    Ok(())
+fn is_sha(value: &str) -> bool {
+    value.len() == 40
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn release_tags(context: &Context) -> Result<Vec<(String, bool)>> {
-    let repo = std::env::var("GITHUB_REPOSITORY")?;
-    context
+fn program_changes(context: &Context, before: &str, after: &str) -> Result<bool> {
+    Ok(context
         .run(
-            "gh",
-            &[
-                "api",
-                "--paginate",
-                "--jq",
-                ".[] | [.tag_name, .draft] | @tsv",
-                &format!("repos/{repo}/releases?per_page=100"),
-            ],
+            "sh",
+            &["packaging/release/program-changes.sh", before, after],
         )?
+        .trim()
+        .parse()?)
+}
+
+fn release_records(context: &Context) -> Result<Vec<(String, bool, bool)>> {
+    let repo = std::env::var("GITHUB_REPOSITORY")?;
+    let records = context.run(
+        "gh",
+        &[
+            "api",
+            "--paginate",
+            "--jq",
+            ".[] | [.tag_name, .draft, .prerelease] | @tsv",
+            &format!("repos/{repo}/releases?per_page=100"),
+        ],
+    )?;
+    records
         .lines()
         .map(|line| {
-            let (tag, draft) = line.split_once('\t').ok_or("Invalid release record")?;
-            Ok((tag.to_owned(), draft.parse()?))
+            let mut fields = line.split('\t');
+            let tag = fields.next().ok_or("Missing release tag")?.to_owned();
+            let draft = fields
+                .next()
+                .ok_or("Missing release draft status")?
+                .parse()?;
+            let prerelease = fields.next().ok_or("Missing release channel")?.parse()?;
+            Ok((tag, draft, prerelease))
         })
         .collect()
 }
 
-fn deps_cutoff() -> Result<String> {
-    let cutoff = std::env::var("DEPS_CUTOFF")?;
+fn stable_tag(context: &Context, records: &[(String, bool, bool)]) -> Result<Option<String>> {
+    if !records
+        .iter()
+        .any(|(_, draft, prerelease)| !draft && !prerelease)
+    {
+        return Ok(None);
+    }
+    let repo = std::env::var("GITHUB_REPOSITORY")?;
+    let tag = context.run(
+        "gh",
+        &[
+            "api",
+            &format!("repos/{repo}/releases/latest"),
+            "--jq",
+            ".tag_name",
+        ],
+    )?;
+    let tag = tag.trim();
+    parse_version(
+        tag.strip_prefix('v')
+            .ok_or("Unexpected latest stable tag")?,
+    )?;
+    Ok(Some(tag.to_owned()))
+}
+
+fn weekly_cutoff() -> Result<String> {
+    let cutoff = std::env::var("RELEASE_CUTOFF")?;
     if !Regex::new(r"^\d{4}-\d{2}-\d{2}$")?.is_match(&cutoff) {
-        return Err("Invalid dependency release cutoff".into());
+        return Err("Invalid Friday release cutoff".into());
     }
     Ok(cutoff)
 }
 
-pub fn prepare_accepted_deps(context: &Context) -> Result<()> {
-    let cutoff = deps_cutoff()?;
+fn fetch_release_refs(context: &Context) -> Result<()> {
     context.git(&[
         "fetch",
         "--tags",
         "origin",
         "refs/heads/main:refs/remotes/origin/main",
     ])?;
-    let completed = format!("shinpi-deps-published/{cutoff}");
-    if !context.git(&["tag", "--list", &completed])?.is_empty() {
-        return output(&[("ready", "false")]);
-    }
-    let published = release_tags(context)?;
-    let reserved = context.git(&["tag", "--list", &format!("shinpi-deps-week/{cutoff}/v*")])?;
-    if !reserved.is_empty() {
-        if reserved.lines().count() != 1 {
-            return Err("Multiple dependency versions reserved for the same cutoff".into());
-        }
-        let tag = reserved.rsplit('/').next().ok_or("Missing reserved tag")?;
-        let value = tag.strip_prefix('v').ok_or("Invalid reserved tag")?;
-        parse_version(value)?;
-        context.git(&["checkout", "--detach", &reserved])?;
-        if published.iter().any(|(name, draft)| name == tag && !draft) {
-            context.git(&["tag", &completed])?;
-            context.git(&["push", "origin", &format!("refs/tags/{completed}")])?;
-            return output(&[("ready", "false")]);
-        }
-        let body = context.git(&[
-            "for-each-ref",
-            "--format=%(contents)",
-            &format!("refs/tags/{reserved}"),
-        ])?;
-        fs::write(context.root.join("notes.md"), format!("{body}\n"))?;
-        if context.git(&["tag", "--list", tag])?.is_empty() {
-            context.git(&["tag", tag])?;
-            context.git(&["push", "origin", &format!("refs/tags/{tag}")])?;
-        }
-        return output(&[("ready", "true"), ("version", value)]);
-    }
-    let source = std::env::var("DEPS_SOURCE_SHA")?;
-    if source.is_empty() {
-        return output(&[("ready", "false")]);
-    }
-    let head = fetch_deps(context)?;
-    if !Regex::new(r"^[0-9a-f]{40}$")?.is_match(&source) || !ancestor(context, &source, &head)? {
-        return Err("The cutoff commit is not in the deps branch history".into());
-    }
-    context.git(&["checkout", "--detach", &source])?;
-    let [major, minor, mut patch] = version(context)?;
-    let tags = context.git(&["tag", "--list", &format!("v{major}.{minor}.*")])?;
-    let allocations = context.git(&[
-        "tag",
-        "--list",
-        &format!("shinpi-deps-week/*/v{major}.{minor}.*"),
-    ])?;
-    let base = context.git(&["merge-base", "origin/main", &source])?;
-    let diff = context.git(&[
-        "diff",
-        &base,
-        &source,
-        "--",
-        "Cargo.toml",
-        "Cargo.lock",
-        "packaging/tools/Cargo.toml",
-        ".github/workflows",
-        ".github/actions",
-        "packaging/appimage/build.sh",
-    ])?;
-    let body = notes::deps(&diff);
-    let body = if body.is_empty() {
-        "Dependency updates.\n".to_owned()
-    } else {
-        body
-    };
-    fs::write(context.root.join("notes.md"), body)?;
-    for tag in tags
-        .lines()
-        .chain(
-            allocations
-                .lines()
-                .filter_map(|record| record.rsplit('/').next()),
-        )
-        .chain(published.iter().map(|(tag, _)| tag.as_str()))
-    {
-        let Ok([tag_major, tag_minor, tag_patch]) = parse_version(tag.trim_start_matches('v'))
-        else {
-            continue;
-        };
-        if tag_major == major && tag_minor == minor {
-            patch = patch.max(tag_patch);
-        }
-    }
-    let value = format!(
-        "{major}.{minor}.{}",
-        patch.checked_add(1).ok_or("Version overflow")?
-    );
-    context.git(&["config", "user.name", "github-actions[bot]"])?;
-    context.git(&[
-        "config",
-        "user.email",
-        "41898282+github-actions[bot]@users.noreply.github.com",
-    ])?;
-    bump(context, &value)?;
-    context.git(&["add", "Cargo.toml", "Cargo.lock"])?;
-    context.git(&["commit", "-m", &format!("Version {value}")])?;
-    let tag = format!("v{value}");
-    let reserved = format!("shinpi-deps-week/{cutoff}/{tag}");
-    context.git(&["tag", "-a", &tag, "-F", "notes.md"])?;
-    context.git(&["tag", "-a", &reserved, "-F", "notes.md"])?;
-    context.git(&[
-        "push",
-        "--atomic",
-        "origin",
-        &format!("refs/tags/{tag}"),
-        &format!("refs/tags/{reserved}"),
-    ])?;
-    output(&[("ready", "true"), ("version", &value)])
-}
-
-pub fn prepare(context: &Context) -> Result<()> {
-    context.git(&[
-        "fetch",
-        "origin",
-        "refs/heads/main:refs/remotes/origin/main",
-        "refs/heads/dev:refs/remotes/origin/dev",
-        "--tags",
-    ])?;
-    context.git(&["config", "user.name", "github-actions[bot]"])?;
-    context.git(&[
-        "config",
-        "user.email",
-        "41898282+github-actions[bot]@users.noreply.github.com",
-    ])?;
-    let parents = context.git(&["rev-list", "--parents", "-n", "1", "HEAD"])?;
-    let parents: Vec<_> = parents.split_whitespace().collect();
-    if parents.len() != 3
-        || context.git(&["log", "-1", "--format=%s"])? != "Merge branch 'dev'"
-        || !ancestor(context, parents[2], "origin/dev")?
-    {
-        return output(&[("ready", "false")]);
-    }
-    if !fetch_deps(context)?.is_empty() && !ancestor(context, "origin/deps", "HEAD")? {
-        return Err("Release blocked: merge deps into dev and test those updates first".into());
-    }
-    let [major, minor, _] = version(context)?;
-    let stable = context.git(&[
-        "tag",
-        "--merged",
-        "HEAD",
-        "--list",
-        "v*.*.0",
-        "--sort=-version:refname",
-    ])?;
-    let range = stable
-        .lines()
-        .next()
-        .map(|base| format!("{base}..HEAD"))
-        .unwrap_or("HEAD".to_owned());
-    let subjects = context.git(&["log", "--format=%s", &range])?;
-    let value = format!(
-        "{major}.{}.0",
-        minor.checked_add(1).ok_or("Version overflow")?
-    );
-    let body = notes::commits(&subjects);
-    if body.trim().is_empty() {
-        return Err("Release notes are empty".into());
-    }
-    let tag = format!("v{value}");
-    if context.succeeds(
-        "git",
-        &["rev-parse", "--verify", &format!("refs/tags/{tag}")],
-    )? {
-        return Err(format!("Tag {tag} already exists").into());
-    }
-    fs::write(context.root.join("notes.md"), body)?;
-    bump(context, &value)?;
-    context.git(&["add", "Cargo.toml", "Cargo.lock"])?;
-    context.git(&["commit", "-m", &format!("Version {value}")])?;
-    context.git(&["tag", "-a", &tag, "-F", "notes.md"])?;
-    output(&[("ready", "true"), ("version", &value)])
-}
-
-pub fn publish(context: &Context, mode: &str, value: &str) -> Result<()> {
-    if !["release", "accepted-deps"].contains(&mode) {
-        return Err("Unknown release mode".into());
-    }
-    if version(context)? != parse_version(value)? {
-        return Err("Build version does not match the release".into());
-    }
-    let tag = format!("v{value}");
-    if context.git(&["rev-parse", &format!("{tag}^{{commit}}")])?
-        != context.git(&["rev-parse", "HEAD"])?
-    {
-        return Err("Tag does not match the build commit".into());
-    }
-    let tag_ref = format!("refs/tags/{tag}");
-    let completed = if mode == "release" {
-        context.git(&[
-            "push",
-            "--atomic",
-            "origin",
-            "HEAD:refs/heads/main",
-            &tag_ref,
-        ])?;
-        None
-    } else {
-        let cutoff = deps_cutoff()?;
-        let reserved = format!("refs/tags/shinpi-deps-week/{cutoff}/{tag}");
-        if context.git(&["rev-parse", &format!("{reserved}^{{commit}}")])?
-            != context.git(&["rev-parse", "HEAD"])?
-        {
-            return Err("Build commit does not match the reserved cutoff".into());
-        }
-        let completed = format!("shinpi-deps-published/{cutoff}");
-        if !context.git(&["tag", "--list", &completed])?.is_empty() {
-            return Ok(());
-        }
-        Some(completed)
-    };
-    let mut assets = Vec::new();
-    for entry in fs::read_dir(context.root.join("dist"))? {
-        let entry = entry?;
-        if entry.file_type()?.is_file() {
-            assets.push(format!(
-                "dist/{}",
-                entry.file_name().to_str().ok_or("Invalid asset name")?
-            ));
-        }
-    }
-    assets.sort();
-    let repo = std::env::var("GITHUB_REPOSITORY")?;
-    let title = format!("shinpi {value}");
-    let mut args = vec!["release", "create", tag.as_str()];
-    args.extend(assets.iter().map(String::as_str));
-    args.extend([
-        "--repo",
-        &repo,
-        "--verify-tag",
-        "--title",
-        &title,
-        "--notes-file",
-        "notes.md",
-    ]);
-    if mode == "release" {
-        args.push("--latest");
-    } else {
-        args.extend(["--prerelease", "--latest=false"]);
-    }
-    if let Some(completed) = completed {
-        match release_tags(context)?
-            .into_iter()
-            .find(|(name, _)| name == &tag)
-        {
-            Some((_, true)) => {
-                let mut upload = vec!["release", "upload", &tag, "--repo", &repo, "--clobber"];
-                upload.extend(assets.iter().map(String::as_str));
-                context.run("gh", &upload)?;
-                context.run(
-                    "gh",
-                    &[
-                        "release",
-                        "edit",
-                        &tag,
-                        "--repo",
-                        &repo,
-                        "--draft=false",
-                        "--prerelease",
-                        "--latest=false",
-                        "--title",
-                        &title,
-                        "--notes-file",
-                        "notes.md",
-                    ],
-                )?;
-            }
-            Some((_, false)) => {}
-            None => {
-                context.run("gh", &args)?;
-            }
-        }
-        context.git(&["tag", &completed])?;
-        context.git(&["push", "origin", &format!("refs/tags/{completed}")])?;
-    } else {
-        context.run("gh", &args)?;
-    }
     Ok(())
 }
 
-pub fn sync_dev(context: &Context) -> Result<()> {
-    let released = context.git(&["rev-parse", "HEAD"])?;
-    context.git(&["fetch", "origin", "refs/heads/dev:refs/remotes/origin/dev"])?;
-    if ancestor(context, &released, "origin/dev")? {
-        return Ok(());
+fn reservation_prefix(mode: &str, source: &str) -> Result<String> {
+    match mode {
+        "feature" => Ok(format!("release-source/{source}")),
+        "weekly" => Ok(format!("release-week/{}", weekly_cutoff()?)),
+        _ => Err("Unknown stable release mode".into()),
     }
-    context.git(&["checkout", "--detach", "origin/dev"])?;
-    context.git(&[
-        "merge",
-        "--no-ff",
-        &released,
-        "-m",
-        "Merge released main into dev",
-    ])?;
-    context.git(&["push", "origin", "HEAD:refs/heads/dev"])?;
-    // GITHUB_TOKEN pushes do not trigger push workflows.
-    context.run(
-        "gh",
-        &[
-            "workflow",
-            "run",
-            "dev.yml",
-            "--repo",
-            &std::env::var("GITHUB_REPOSITORY")?,
-            "--ref",
-            "dev",
-        ],
-    )?;
+}
+
+fn release_outputs(version: &str, commit: &str) -> Result<()> {
+    output(&[("ready", "true"), ("version", version), ("commit", commit)])
+}
+
+pub fn prepare(context: &Context, mode: &str, source: &str, before: &str) -> Result<()> {
+    if !is_sha(source) {
+        return Err("Expected the exact release source SHA".into());
+    }
+    fetch_release_refs(context)?;
+    configure_identity(context)?;
+    if !ancestor(context, source, MAIN)? {
+        return Err("Release source is outside the main branch".into());
+    }
+    let prefix = reservation_prefix(mode, source)?;
+    let completed = format!("release-complete/{prefix}");
+    if !context.git(&["tag", "--list", &completed])?.is_empty() {
+        return output(&[("ready", "false")]);
+    }
+
+    let reservations = context.git(&["tag", "--list", &format!("{prefix}/v*")])?;
+    if let Some(reserved) = reservations.lines().next() {
+        if reservations.lines().count() != 1 {
+            return Err("Multiple versions reserved for the same stable release".into());
+        }
+        let value = reserved.rsplit("/v").next().ok_or("Invalid reservation")?;
+        let commit = context.git(&["rev-parse", &format!("{reserved}^{{commit}}")])?;
+        context.git(&["checkout", "--detach", &commit])?;
+        if version(context)? != parse_version(value)? {
+            return Err("Reserved source has an inconsistent version".into());
+        }
+        fs::write(
+            context.root.join("notes.md"),
+            context.git(&[
+                "for-each-ref",
+                "--format=%(contents)",
+                &format!("refs/tags/{reserved}"),
+            ])?,
+        )?;
+        return release_outputs(value, &commit);
+    }
+
+    context.git(&["checkout", "--detach", source])?;
+    if mode == "feature" {
+        let parents = context.git(&["rev-list", "--parents", "-n", "1", "HEAD"])?;
+        if parents.split_whitespace().count() != 3
+            || context.git(&["log", "-1", "--format=%s"])? != "Merge branch 'dev'"
+        {
+            return output(&[("ready", "false")]);
+        }
+    }
+
+    let records = release_records(context)?;
+    let stable = stable_tag(context, &records)?;
+    let empty_tree = context.git(&["mktree"])?;
+    let base = stable.as_deref().unwrap_or(
+        if before.is_empty() || before.bytes().all(|byte| byte == b'0') {
+            &empty_tree
+        } else {
+            before
+        },
+    );
+    if !program_changes(context, base, source)? {
+        return output(&[("ready", "false")]);
+    }
+    let [major, minor, mut patch] = version(context)?;
+    if let Some(tag) = &stable {
+        let latest = parse_version(tag.trim_start_matches('v'))?;
+        if mode == "weekly" {
+            let tagged = context.git(&["rev-list", "--parents", "-n", "1", tag])?;
+            let mut commits = tagged.split_whitespace();
+            let tagged_commit = commits.next().ok_or("Missing latest stable commit")?;
+            let released_source = commits.next().unwrap_or(tagged_commit);
+            if [latest[0], latest[1]] > [major, minor]
+                || !ancestor(context, released_source, source)?
+            {
+                return output(&[("ready", "false")]);
+            }
+        }
+    }
+    let value = if mode == "weekly" {
+        let tags = context.git(&["tag", "--list"])?;
+        for tag in tags
+            .lines()
+            .chain(records.iter().map(|(tag, _, _)| tag.as_str()))
+        {
+            let name = tag.rsplit('/').next().unwrap_or("");
+            if let Some(version) = name.strip_prefix('v') {
+                if let Ok([series_major, series_minor, allocated]) = parse_version(version) {
+                    if [series_major, series_minor] == [major, minor] {
+                        patch = patch.max(allocated);
+                    }
+                }
+            }
+        }
+        format!(
+            "{major}.{minor}.{}",
+            patch.checked_add(1).ok_or("Version overflow")?
+        )
+    } else {
+        format!(
+            "{major}.{}.0",
+            minor.checked_add(1).ok_or("Version overflow")?
+        )
+    };
+    let tag = format!("v{value}");
+    if records.iter().any(|(name, _, _)| name == &tag)
+        || !context.git(&["tag", "--list", &tag])?.is_empty()
+    {
+        return Err(format!("Stable version {tag} has already been allocated").into());
+    }
+    let notes = if mode == "weekly" {
+        let diff = context.git(&["diff", base, source])?;
+        let body = notes::deps(&diff);
+        if body.is_empty() {
+            "Updated dependencies and platform requirements.\n".into()
+        } else {
+            body
+        }
+    } else {
+        "Stable feature release.\n".into()
+    };
+    fs::write(context.root.join("notes.md"), &notes)?;
+    bump(context, &value)?;
+    let mut add = vec!["add"];
+    add.extend(VERSION_FILES);
+    context.git(&add)?;
+    context.git(&["commit", "-m", &format!("Version {value}")])?;
+    let commit = context.git(&["rev-parse", "HEAD"])?;
+    let reservation = format!("{prefix}/{tag}");
+    context.git(&["tag", "-a", &reservation, "-F", "notes.md"])?;
+    context.git(&["push", "origin", &format!("refs/tags/{reservation}")])?;
+    release_outputs(&value, &commit)
+}
+
+const STABLE_ASSETS: &[&str] = &[
+    "dist/shinpi-x86_64.AppImage",
+    "dist/shinpi-x86_64.AppImage.sha256",
+    "dist/shinpi-x86_64.AppImage.zsync",
+    "dist/shinpi-x86_64.flatpak",
+    "dist/shinpi-x86_64.flatpak.sha256",
+    "dist/shinpi.flatpakref",
+    "dist/shinpi.flatpakref.sha256",
+    "dist/shinpi.gpg",
+    "dist/shinpi.gpg.sha256",
+];
+
+fn push_main_version(context: &Context) -> Result<bool> {
+    let push = ["push", "origin", "HEAD:refs/heads/main"];
+    if let Some(token) = std::env::var_os("RELEASE_PUSH_TOKEN").filter(|value| !value.is_empty()) {
+        let mut command = context.command(
+            "git",
+            &[
+                "-c",
+                "http.https://github.com/.extraheader=",
+                "-c",
+                "credential.helper=",
+                "-c",
+                "credential.helper=!gh auth git-credential",
+            ],
+        );
+        let status = command.args(push).env("GH_TOKEN", token).status()?;
+        return Ok(status.success());
+    }
+    context.succeeds("git", &push)
+}
+
+fn update_main_version(context: &Context, commit: &str, value: &str) -> Result<()> {
+    let source = context.git(&["rev-parse", &format!("{commit}^")])?;
+    let requested = parse_version(value)?;
+    for attempt in 0..=1 {
+        fetch_release_refs(context)?;
+        if !ancestor(context, &source, MAIN)? {
+            return Err("Published source no longer belongs to main".into());
+        }
+        context.git(&["checkout", "--detach", MAIN])?;
+        if version(context)? >= requested {
+            return Ok(());
+        }
+        if context.git(&["rev-parse", "HEAD"])? == source {
+            context.git(&["merge", "--ff-only", commit])?;
+        } else {
+            // Keep commits that landed after the cutoff out of the published tag.
+            bump(context, value)?;
+            let mut add = vec!["add"];
+            add.extend(VERSION_FILES);
+            context.git(&add)?;
+            context.git(&["commit", "-m", &format!("Version {value}")])?;
+        }
+        if push_main_version(context)? {
+            return Ok(());
+        }
+        if attempt == 1 {
+            return Err(
+                "The release version could not be pushed to main after a fresh fetch".into(),
+            );
+        }
+    }
+    unreachable!()
+}
+
+pub fn publish(
+    context: &Context,
+    mode: &str,
+    value: &str,
+    source: &str,
+    commit: &str,
+) -> Result<()> {
+    configure_identity(context)?;
+    fetch_release_refs(context)?;
+    let requested = parse_version(value)?;
+    let tag = format!("v{value}");
+    let prefix = reservation_prefix(mode, source)?;
+    let reservation = format!("refs/tags/{prefix}/{tag}");
+    if !is_sha(commit)
+        || context.git(&["rev-parse", &format!("{reservation}^{{commit}}")])? != commit
+    {
+        return Err("Built source does not match the reserved stable release".into());
+    }
+    context.git(&["checkout", "--detach", commit])?;
+    if version(context)? != requested {
+        return Err("Built package version differs from the release".into());
+    }
+    for asset in STABLE_ASSETS {
+        if !context.root.join(asset).is_file() {
+            return Err(format!("Missing stable release asset: {asset}").into());
+        }
+    }
+    let records = release_records(context)?;
+    let existing = records.iter().find(|(name, _, _)| name == &tag);
+    if existing.is_some_and(|(_, _, prerelease)| *prerelease) {
+        return Err("Reserved stable version already exists as a prerelease".into());
+    }
+    if existing.is_none_or(|(_, draft, _)| *draft) {
+        if let Some(latest) = stable_tag(context, &records)? {
+            if parse_version(latest.trim_start_matches('v'))? >= requested {
+                return Err("A newer stable version was published before this release".into());
+            }
+        }
+        let tag_ref = format!("refs/tags/{tag}");
+        if context.git(&["tag", "--list", &tag])?.is_empty() {
+            context.git(&["tag", &tag, commit])?;
+            context.git(&["push", "origin", &tag_ref])?;
+        } else if context.git(&["rev-parse", &format!("{tag_ref}^{{commit}}")])? != commit {
+            return Err("Release tag differs from the built source".into());
+        }
+        let repo = std::env::var("GITHUB_REPOSITORY")?;
+        let title = format!("shinpi {value}");
+        let notes = context.git(&["for-each-ref", "--format=%(contents)", &reservation])?;
+        fs::write(context.root.join("notes.md"), notes)?;
+        if existing.is_none() {
+            context.run(
+                "gh",
+                &[
+                    "release",
+                    "create",
+                    &tag,
+                    "--repo",
+                    &repo,
+                    "--verify-tag",
+                    "--draft",
+                    "--title",
+                    &title,
+                    "--notes-file",
+                    "notes.md",
+                ],
+            )?;
+        }
+        let mut upload = vec!["release", "upload", &tag, "--repo", &repo, "--clobber"];
+        upload.extend(STABLE_ASSETS);
+        context.run("gh", &upload)?;
+        context.run(
+            "gh",
+            &[
+                "release",
+                "edit",
+                &tag,
+                "--repo",
+                &repo,
+                "--draft=false",
+                "--latest",
+            ],
+        )?;
+    }
+    update_main_version(context, commit, value)?;
+    let completed = format!("release-complete/{prefix}");
+    if context.git(&["tag", "--list", &completed])?.is_empty() {
+        context.git(&["tag", &completed, commit])?;
+        context.git(&["push", "origin", &format!("refs/tags/{completed}")])?;
+    }
     Ok(())
 }

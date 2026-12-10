@@ -93,15 +93,15 @@ Changing the notification toggle, threshold or repeat interval requests a fresh 
 
 ### Release scheme
 
-Stable releases use `X.Y.0`. Versions with a non-zero final component, such as `X.Y.1`, are automatic dependency-update prereleases. The weekly build takes the `deps` state as of Friday 20:00 Moscow time (17:00 UTC) and skips weeks without new commits.
+Stable `X.Y.0` releases ship feature development. Stable `X.Y.Z` releases with `Z > 0` ship dependency and security updates weekly when source changes are available.
 
-Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest), or browse [all releases](https://github.com/yrmuq/shinpi/releases). Development builds remain in the `dev` draft and are not the stable update source.
+Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest) or browse [all releases](https://github.com/yrmuq/shinpi/releases). The `dev` draft contains development builds.
 
 ### AppImage
 
-Requires `x86_64` Linux with `glibc` 2.39 or newer, working graphics drivers, a system D-Bus and a StatusNotifier-compatible tray. KDE Plasma is the primary desktop environment.
+Requires `x86_64` Linux, working graphics drivers, a system D-Bus and a StatusNotifier-compatible tray. CI tests on Ubuntu 26.04 and Fedora 45. KDE Plasma is the primary desktop environment.
 
-Download `shinpi-x86_64.AppImage` from the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest). Use [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate it with the desktop. The AppImage embeds a stable GitHub Releases update source. Its companion `.zsync` enables delta updates. Prerelease AppImages use a separate update source that offers the highest newer published version by number, including stable releases. An upgrade to stable switches to the stable source. Import the AppImage itself; Gear Lever reads its update metadata.
+Import only `shinpi-x86_64.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate it with the desktop. The AppImage embeds a GitHub Releases URL that Gear Lever can use to find the stable `.zsync` file for delta updates.
 
 ### Flatpak
 
@@ -125,7 +125,7 @@ The application runs as a regular user. The rules use `uaccess` for the active l
 
 ## License & Attribution
 
-`shinpi` is licensed under [GPL-3.0-or-later](LICENSE). See [NOTICE](NOTICE), the [Breeze icon license](ui/icons/COPYING) and [bundled component notices](packaging/appimage/BUNDLED.txt) for attribution details.
+`shinpi` is licensed under [GPL-3.0-or-later](LICENSE). See the [application error reference](docs/errors.md) for diagnostic codes. See [NOTICE](NOTICE), the [Breeze icon license](ui/icons/COPYING) and [bundled component notices](packaging/appimage/BUNDLED.txt) for attribution details.
 
 | Component | Upstream | License | Integration Details |
 | --- | --- | --- | --- |

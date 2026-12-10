@@ -8,6 +8,13 @@ on:
         description: Include an x86_64 Flatpak test bundle
         type: boolean
         default: false
+      before:
+        description: Previous dev SHA for an automated branch sync
+        type: string
+      refresh:
+        description: Refresh the draft after stable version publication
+        type: boolean
+        default: false
   push:
     branches: [dev]
 
@@ -16,19 +23,44 @@ permissions:
   actions: read
 
 jobs:
-  appimage:
+  plan:
     if: github.ref == 'refs/heads/dev'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+    concurrency:
+      group: development-plan
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: sh .github/scripts/check-infra.sh
+      - id: plan
+        env:
+          BEFORE: ${{ github.event.before || inputs.before }}
+          REFRESH: ${{ inputs.refresh }}
+        run: |
+          build=true
+          if [ -n "$BEFORE" ] && [ "$REFRESH" != true ]; then
+            build=$(sh packaging/release/program-changes.sh "$BEFORE" "$GITHUB_SHA")
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+  appimage:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: ubuntu-26.04
     env:
       SHINPI_DEV_DRAFT: "true"
-    timeout-minutes: ${{ inputs.include_flatpak && 90 || 30 }}
+    timeout-minutes: ${{ inputs.include_flatpak && 90 || 35 }}
     outputs:
       needed: ${{ steps.plan.outputs.needed }}
     concurrency:
       group: development-build
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/tools
@@ -46,100 +78,47 @@ jobs:
       - if: steps.plan.outputs.needed == 'true'
         run: sh packaging/check.sh
       - if: steps.plan.outputs.needed == 'true'
-        run: sh packaging/appimage/build.sh
-      - if: steps.plan.outputs.needed == 'true'
-        run: sh packaging/appimage/check.sh
-      - if: steps.plan.outputs.needed == 'true' && inputs.include_flatpak == true
-        run: sh packaging/flatpak/build.sh x86_64 test
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        run: |
+          sh packaging/appimage/build.sh
+          sh packaging/appimage/check.sh
+      - if: steps.plan.outputs.needed == 'true' && inputs.include_flatpak
+        run: |
+          sh packaging/flatpak/build.sh x86_64 test
+          sh packaging/tests/native-flatpak.sh test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.plan.outputs.needed == 'true'
         with:
-          name: development-appimage
-          path: |
-            dist/shinpi-x86_64.AppImage
-            dist/shinpi-x86_64.AppImage.sha256
-            dist/*.flatpak
-            dist/*.flatpak.sha256
-            target/debug/shinpi-tools
+          name: development-packages
+          path: dist/
           if-no-files-found: error
           retention-days: 3
-  native-appimage:
-    if: needs.appimage.outputs.needed == 'true'
+  smoke:
     needs: appimage
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        session: [wayland, x11]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: development-appimage
-          path: .
-      - name: Verify that the AppImage opens on ${{ matrix.session }}
-        env:
-          SESSION: ${{ matrix.session }}
-        run: |
-          chmod +x dist/shinpi-x86_64.AppImage
-          (cd dist && sha256sum -c shinpi-x86_64.AppImage.sha256)
-          if [ "$SESSION" = x11 ]; then
-            sh packaging/tests/install-ci-tools.sh dbus-daemon xvfb xauth x11-utils
-            dbus-run-session -- xvfb-run -a sh packaging/tests/gui.sh appimage x11 "$PWD/dist/shinpi-x86_64.AppImage"
-          else
-            sh packaging/tests/install-ci-tools.sh dbus-daemon weston
-            dbus-run-session -- sh packaging/tests/gui.sh appimage wayland "$PWD/dist/shinpi-x86_64.AppImage"
-          fi
-  publish:
     if: needs.appimage.outputs.needed == 'true'
-    needs: [appimage, native-appimage]
-    runs-on: ubuntu-24.04
+    uses: ./.github/workflows/appimage-smoke.yml
+    with:
+      artifact: development-packages
+  publish:
+    needs: [appimage, smoke]
+    if: needs.appimage.outputs.needed == 'true'
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write
     concurrency:
-      group: development-draft
-      cancel-in-progress: false
+      group: distribution-uploads
+      queue: max
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - uses: ./.github/actions/tools
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: development-appimage
-          path: .
-      - name: Update draft for the current dev commit
+          name: development-packages
+          path: dist
+      - name: Update the draft for the current dev commit
         env:
           GH_TOKEN: ${{ github.token }}
           INCLUDE_FLATPAK: ${{ inputs.include_flatpak }}
-        run: |
-          chmod +x target/debug/shinpi-tools
-          target/debug/shinpi-tools draft
-
-  distribution-preflight:
-    if: inputs.include_flatpak == true
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
-        with:
-          enablement: true
-      - name: Verify the Flatpak signing secret
-        if: ${{ !cancelled() }}
-        env:
-          FLATPAK_GPG_KEY: ${{ secrets.FLATPAK_GPG_KEY }}
-        run: |
-          test -n "$FLATPAK_GPG_KEY" || { echo 'FLATPAK_GPG_KEY is missing'; exit 1; }
-          export GNUPGHOME="$RUNNER_TEMP/signing-preflight"
-          mkdir -m 700 "$GNUPGHOME"
-          printf '%s' "$FLATPAK_GPG_KEY" | gpg --batch --import
-          printf preflight | gpg --batch --yes --detach-sign > "$RUNNER_TEMP/signature"
+        run: '"$SHINPI_TOOLS" draft'

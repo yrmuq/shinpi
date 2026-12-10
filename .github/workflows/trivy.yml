@@ -1,26 +1,21 @@
 name: Trivy
-run-name: Trivy ${{ inputs.source_sha || github.ref_name }}
+run-name: Trivy ${{ inputs.premerge && 'pre-merge' || 'scan' }} ${{ inputs.source_sha || github.sha }}
 
 on:
   workflow_dispatch:
     inputs:
       source_sha:
-        description: Exact dev commit for the release scan
+        description: Exact checkout SHA
         type: string
         required: true
+      premerge:
+        description: Enforce the stable release gate against the current dev head
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       source_sha:
         type: string
-      deps_tip:
-        type: boolean
-        default: false
-      require_dev_head:
-        type: boolean
-        default: false
-      merged_dev:
-        type: boolean
-        default: false
     outputs:
       source_sha:
         value: ${{ jobs.scan.outputs.source_sha }}
@@ -30,63 +25,44 @@ permissions:
 
 jobs:
   scan:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     outputs:
       source_sha: ${{ steps.target.outputs.sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha || github.workflow_sha }}
-          fetch-depth: ${{ inputs.merged_dev && 2 || 1 }}
           persist-credentials: false
       - name: Resolve the exact scan source
         id: target
         env:
           REQUESTED_SHA: ${{ inputs.source_sha }}
-          DEPS_TIP: ${{ inputs.deps_tip || false }}
-          MERGED_DEV: ${{ inputs.merged_dev || false }}
-          REQUIRE_DEV_HEAD: ${{ inputs.require_dev_head || false }}
+          PREMERGE: ${{ inputs.premerge || false }}
         run: |
-          sha="$GITHUB_SHA"
-          if [ "$MERGED_DEV" = true ]; then
-            test "$(git log -1 --format=%s)" = "Merge branch 'dev'" || exit 0
-            sha=$(git rev-parse "$GITHUB_SHA^2")
-          elif [ "$DEPS_TIP" = true ]; then
-            sha=$(git ls-remote --exit-code origin refs/heads/deps | cut -f1)
-          elif [ -n "$REQUESTED_SHA" ]; then
-            sha="$REQUESTED_SHA"
-          fi
-          if [ "$REQUIRE_DEV_HEAD" = true ]; then
-            test "$GITHUB_REF" = refs/heads/dev
-            test "$GITHUB_SHA" = "$REQUESTED_SHA"
-          fi
+          sha="${REQUESTED_SHA:-$GITHUB_SHA}"
           printf '%s\n' "$sha" | grep -Eq '^[0-9a-f]{40}$'
+          if [ "$PREMERGE" = true ]; then
+            test "$GITHUB_REF" = refs/heads/dev
+            test "$sha" = "$GITHUB_SHA"
+            test "$(git ls-remote --exit-code origin refs/heads/dev | cut -f1)" = "$sha"
+          fi
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/trivy-report"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: steps.target.outputs.sha != ''
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.target.outputs.sha }}
           path: scan-target
           persist-credentials: false
-      - name: Check scan provenance and policy
-        id: policy
-        if: steps.target.outputs.sha != ''
+      - name: Check scan provenance
         env:
           SCAN_SHA: ${{ steps.target.outputs.sha }}
         run: |
           test "$(git -C scan-target rev-parse HEAD)" = "$SCAN_SHA"
           git -C scan-target diff --quiet HEAD
           test -z "$(git -C scan-target ls-files --others --exclude-standard)"
-          node packaging/security/waivers.mjs prepare scan-target/.trivyignore.yaml \
-            "$RUNNER_TEMP/trivy-report" "$RUNNER_TEMP/trivy-report/gate-policy.yaml"
-          if [ -f "$RUNNER_TEMP/trivy-report/gate-policy.yaml" ]; then
-            printf 'configured=true\n' >> "$GITHUB_OUTPUT"
-          fi
           printf '%s\n' "$SCAN_SHA" > "$RUNNER_TEMP/trivy-report/source-sha"
       - name: Scan and retain all findings
-        if: steps.target.outputs.sha != ''
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_IGNOREFILE: /dev/null
@@ -101,49 +77,55 @@ jobs:
           cache: 'false'
           cache-dir: ${{ runner.temp }}/trivy-cache
           output: ${{ runner.temp }}/trivy-report/trivy.json
-      - name: Record vulnerability database freshness
-        if: steps.target.outputs.sha != ''
-        run: |
-          cp "$RUNNER_TEMP/trivy-cache/db/metadata.json" "$RUNNER_TEMP/trivy-report/database.json"
-          date -u +%FT%TZ > "$RUNNER_TEMP/trivy-report/scanned-at"
-      - name: Evaluate temporary waivers with Trivy
-        if: steps.target.outputs.sha != '' && steps.policy.outputs.configured == 'true'
+      - name: Record data freshness, SARIF and native waiver matches
         env:
           TRIVY_SKIP_VERSION_CHECK: 'true'
           TRIVY_DISABLE_TELEMETRY: 'true'
         run: |
           report="$RUNNER_TEMP/trivy-report"
-          trivy convert --format json --list-all-pkgs --show-suppressed \
-            --ignorefile "$report/gate-policy.yaml" --output "$report/gate.json" "$report/trivy.json"
-      - name: Verify native waiver semantics against a fixture
-        if: inputs.require_dev_head
+          cp "$RUNNER_TEMP/trivy-cache/db/metadata.json" "$report/database.json"
+          date -u +%FT%TZ > "$report/scanned-at"
+          trivy convert --format sarif --ignorefile /dev/null --output "$report/trivy.sarif" "$report/trivy.json"
+          policy="$PWD/scan-target/.trivyignore.yaml"
+          if [ -f "$policy" ]; then
+            test ! -L "$policy"
+            yq -o=json '.vulnerabilities // []' "$policy" > "$report/policy.json"
+            (
+              cd scan-target
+              trivy convert --format json --list-all-pkgs --show-suppressed \
+                --ignorefile "$policy" --output "$report/gate.json" "$report/trivy.json"
+            )
+          else
+            printf '[]\n' > "$report/policy.json"
+          fi
+      - name: Verify native Trivy waiver behavior
+        if: inputs.premerge
         env:
           SHINPI_TEST_TRIVY: 'true'
           TRIVY_SKIP_VERSION_CHECK: 'true'
           TRIVY_DISABLE_TELEMETRY: 'true'
         run: node --test --test-name-pattern 'native Trivy matches' tests/distribution.mjs
       - name: Report all findings and evaluate the requested gate
-        if: steps.target.outputs.sha != ''
         env:
           SCAN_SHA: ${{ steps.target.outputs.sha }}
-          RELEASE_GATE: ${{ inputs.source_sha != '' || inputs.merged_dev }}
+          PREMERGE: ${{ inputs.premerge || false }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_REF: ${{ github.event.pull_request.head.ref }}
           PR_BASE: ${{ github.event.pull_request.base.ref }}
           PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           mode=report
-          if [ "$RELEASE_GATE" = true ]; then mode=release; fi
+          if [ "$PREMERGE" = true ]; then mode=release; fi
           node packaging/security/report.mjs "$mode" "$RUNNER_TEMP/trivy-report" "$SCAN_SHA" \
             "$RUNNER_TEMP/trivy-report/findings.json"
           case "$PR_BASE:$PR_REPO:$PR_REF" in
-            "deps:$GITHUB_REPOSITORY:shinpi-deps-trivy-"*)
+            "main:$GITHUB_REPOSITORY:shinpi-trivy-"*)
               marker=$(printf '%s\n' "$PR_BODY" | sed -n 's/^<!-- shinpi-trivy:\([a-zA-Z0-9._-]*:[a-zA-Z0-9_-]*:cargo\) -->$/\1/p')
               test -n "$marker"
               node packaging/security/report.mjs rescan "$RUNNER_TEMP/trivy-report" "$SCAN_SHA" "$marker"
               ;;
           esac
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.target.outputs.sha != ''
         with:
           name: trivy-report
