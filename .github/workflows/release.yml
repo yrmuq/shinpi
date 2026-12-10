@@ -163,5 +163,7 @@ jobs:
           RELEASE_PUSH_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
         run: |
           "$SHINPI_TOOLS" publish "$MODE" "$VERSION" "$SOURCE" "$COMMIT"
-          gh workflow run sync-dev.yml --ref main -f refresh=true
+          if [ -z "$RELEASE_PUSH_TOKEN" ]; then
+            gh workflow run sync-dev.yml --ref main -f refresh=true
+          fi
           gh workflow run verify-packages.yml --ref main -f "tag=v$VERSION"

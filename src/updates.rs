@@ -168,7 +168,7 @@ mod tests {
         for status in [
             Status::Idle,
             Status::Current,
-            Status::Failed,
+            Status::Failed(Failure::Request),
             Status::Available("v1.0.0".into()),
         ] {
             assert!(!status.can_check(true, false));
