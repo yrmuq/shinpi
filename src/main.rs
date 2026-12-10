@@ -85,7 +85,7 @@ impl PanelFocus {
 enum Event {
     Started,
     Scanned(device::Scan, u64),
-    UpdateChecked(Result<Option<String>, ()>),
+    UpdateChecked(Result<Option<String>, updates::Failure>),
     LinkOpened(Result<(), String>),
     Notified(String, u64, String, Result<(), String>),
     NotificationTested(Result<u32, String>),
@@ -848,10 +848,7 @@ fn paint(shell: &Shell, state: &State) {
                 updates::Status::Available(version) => {
                     catalog.trf("Version {} is available.", &[version])
                 }
-                updates::Status::Failed => format!(
-                    "[SHINPI-UPDATE] {}",
-                    catalog.tr("Could not check for updates. Try again later.")
-                ),
+                updates::Status::Failed(error) => error.message(catalog),
             }
             .into(),
         );
@@ -1506,7 +1503,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             rt_handle.spawn(async move {
                                 let result = tokio::task::spawn_blocking(updates::check)
                                     .await
-                                    .unwrap_or(Err(()));
+                                    .unwrap_or(Err(updates::Failure::Worker));
                                 let _ = tx.send(Event::UpdateChecked(result));
                             });
                         }
@@ -1588,7 +1585,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         state.update = match result {
                             Ok(Some(version)) => updates::Status::Available(version),
                             Ok(None) => updates::Status::Current,
-                            Err(()) => updates::Status::Failed,
+                            Err(error) => updates::Status::Failed(error),
                         };
                     }
                     Event::LinkOpened(result) => {

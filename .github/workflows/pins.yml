@@ -1,4 +1,4 @@
-name: Pins
+name: Weekly platform pins
 
 on:
   schedule:
@@ -9,21 +9,28 @@ permissions:
   contents: read
 
 concurrency:
-  group: dependency-pins
-  cancel-in-progress: false
+  group: platform-pins
+  queue: max
 
 jobs:
   pins:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/tools
-      - name: Open an appimagetool update against deps
+      - name: Read the stable Flathub runtime list
+        run: |
+          sh packaging/tests/install-ci-tools.sh flatpak
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Propose verified platform pins on main
         env:
           GH_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
         run: sh packaging/dependencies/pin.sh

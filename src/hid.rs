@@ -241,19 +241,28 @@ pub fn scan(scan: &mut Scan) {
         let mut row = Device::new(key, name.into(), kind, source);
         let result = info
             .open_device(&api)
-            .map_err(|e| e.to_string())
-            .and_then(|device| query(&device, protocol, pid, &mut row.name));
+            .map_err(|error| {
+                let detail = error.to_string();
+                if detail.to_ascii_lowercase().contains("permission denied")
+                    || detail.contains("os error 13")
+                {
+                    "[SHINPI-HID-ACCESS] HID access required: install the udev rules and reconnect the receiver".into()
+                } else {
+                    format!("[SHINPI-HID-OPEN] Could not open the HID device: {detail}")
+                }
+            })
+            .and_then(|device| {
+                query(&device, protocol, pid, &mut row.name).map_err(|error| {
+                    if error.starts_with("[SHINPI-") {
+                        error
+                    } else {
+                        format!("[SHINPI-HID-READ] Could not read the HID battery level: {error}")
+                    }
+                })
+            });
         match result {
             Ok(reading) => row.reading = reading,
-            Err(error) => {
-                row.status = if error.to_ascii_lowercase().contains("permission denied")
-                    || error.contains("os error 13")
-                {
-                    "HID access required: install the udev rules and reconnect the receiver".into()
-                } else {
-                    error
-                };
-            }
+            Err(error) => row.status = error,
         }
         scan.insert(row);
     }

@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { highestPublished } from '../appimage/publish-index.mjs';
 
 const repo = 'yrmuq/shinpi';
 const assetName = 'shinpi-x86_64.AppImage';
@@ -25,7 +24,10 @@ function gear(...args) {
 const listing = run('gh', 'api', '--paginate', `repos/${repo}/releases?per_page=100`,
     '--jq', '.[] | {tag_name,draft,prerelease,assets}');
 const releases = listing.split('\n').map(line => JSON.parse(line));
-const latest = run('gh', 'api', `repos/${repo}/releases/latest`, '--jq', '.tag_name');
+const latest = process.env.RELEASE_TAG;
+if (latest !== run('gh', 'api', `repos/${repo}/releases/latest`, '--jq', '.tag_name')) {
+    throw new Error('The requested version is not GitHub Latest');
+}
 const download = new Map();
 
 function assetFor(tag) {
@@ -90,18 +92,6 @@ try {
     const previousStable = releases.find(item => !item.draft && !item.prerelease &&
         item.tag_name !== latest && item.assets.some(asset => asset.name === assetName));
     if (previousStable) verify(previousStable.tag_name, latest);
-    let managed = 0;
-    const target = highestPublished(releases);
-    for (const item of releases.filter(item => item.prerelease && !item.draft &&
-        item.assets.some(asset => asset.name === assetName))) {
-        const source = item.tag_name;
-        const path = acquire(source);
-        const info = run(path, '--appimage-updateinformation');
-        if (info !== `zsync|https://yrmuq.github.io/shinpi/appimage/prerelease/${assetName}.zsync`) continue;
-        managed++;
-        if (source !== target.tag_name) verify(source, target.tag_name);
-    }
-    if (!managed) console.log('No published AppImage uses the separate prerelease channel yet.');
     integrate(latest);
     try {
         const updates = JSON.parse(gear('--list-updates', '--json')).updates;

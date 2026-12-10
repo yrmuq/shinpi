@@ -1,44 +1,38 @@
-name: Dependency pull requests
+name: Merge checked dependency updates
 
 on:
   workflow_run:
     workflows: [Check]
     types: [completed]
-  schedule:
-    # Also handle updates whose bot-authored changes did not emit an event.
-    - cron: "13 * * * *"
-  workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: dependency-pr
   queue: max
 
 jobs:
-  route:
+  merge:
     if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.event == 'pull_request' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.path == '.github/workflows/check.yml' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
-    runs-on: ubuntu-24.04
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.path == '.github/workflows/check.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/tools
-      - name: Verify the dependency PR and route it through deps
-        env:
+      - env:
           GH_TOKEN: ${{ github.token }}
-          DEPENDENCY_TOKEN: ${{ secrets.SHINPI_DEPENDENCY_TOKEN }}
           DEPENDENCY_ACTOR: ${{ vars.SHINPI_DEPENDENCY_ACTOR || github.repository_owner }}
           CHECKED_HEAD: ${{ github.event.workflow_run.head_sha }}
-        run: sh packaging/dependencies/route.sh
+        run: node packaging/dependencies/auto-merge.mjs

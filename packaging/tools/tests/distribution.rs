@@ -49,6 +49,10 @@ impl Fixture {
         fixture.write("assets.json", "[]");
         fixture.write("runs.json", r#"{"workflow_runs":[]}"#);
         fixture.write(
+            "jobs.json",
+            r#"{"jobs":[{"name":"publish","conclusion":"success"}]}"#,
+        );
+        fixture.write(
             "release.json",
             r#"{"id":7,"html_url":"https://github.com/owner/repo/releases/7"}"#,
         );
@@ -78,7 +82,7 @@ impl Fixture {
             .env("GITHUB_REPOSITORY", "owner/repo")
             .env("GITHUB_SHA", "a".repeat(40))
             .env("GITHUB_OUTPUT", self.root.join("output"))
-            .env("DEPS_CUTOFF", "2026-12-04")
+            .env("RELEASE_CUTOFF", "2026-12-11")
             .env("INCLUDE_FLATPAK", "false");
         command
     }
@@ -118,7 +122,15 @@ impl Fixture {
     }
 
     fn commit(&self, subject: &str) {
-        self.git(&["add", "Cargo.toml", "Cargo.lock", ".github"]);
+        self.git(&[
+            "add",
+            "Cargo.toml",
+            "Cargo.lock",
+            "VERSION",
+            ".github",
+            "packaging",
+            "src",
+        ]);
         self.git(&["commit", "-m", subject]);
     }
 
@@ -134,6 +146,12 @@ impl Fixture {
         );
         fixture.write("Cargo.lock", "version = 4\n\n[[package]]\nname = \"shinpi\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"example\"\nversion = \"1.0.0\"\n");
         fixture.write(".github/workflows/test.yml", "uses: actions/checkout@v4\n");
+        fixture.write("VERSION", "0.1.0\n");
+        fixture.write("src/main.rs", "fn main() {}\n");
+        fixture.write(
+            "packaging/release/program-changes.sh",
+            include_str!("../../release/program-changes.sh"),
+        );
         fixture.commit("Add application");
         fixture.git(&["remote", "add", "origin", "origin.git"]);
         fixture.git(&["push", "origin", "main"]);
@@ -142,7 +160,6 @@ impl Fixture {
         fixture.commit("Fix device selection");
         fixture.git(&["push", "origin", "dev"]);
         fixture.git(&["checkout", "main"]);
-        fixture.write("dist/package", "test package");
         fixture
     }
 
@@ -174,10 +191,12 @@ case "$1" in
         case "$*" in
             *'--input -'*) cat > "$STUB_DIR/payload.json"; cat "$STUB_DIR/release.json" ;;
             *'--method DELETE'*) ;;
+            *'/actions/runs/'*'/jobs?'*) cat "$STUB_DIR/jobs.json" ;;
             *'/actions/workflows/dev.yml/runs?'*) cat "$STUB_DIR/runs.json" ;;
             *'/git/ref/heads/dev'*) cat "$STUB_DIR/ref.json" ;;
             *'/assets '*) cat "$STUB_DIR/assets.json" ;;
-            *'@tsv'*'/releases?'*) jq -r '.[] | [.tag_name, .draft] | @tsv' "$STUB_DIR/releases.json" ;;
+            *'@tsv'*'/releases?'*) jq -r '.[] | [.tag_name, .draft, .prerelease] | @tsv' "$STUB_DIR/releases.json" ;;
+            *'/releases/latest'*) jq -r '.[] | select(.draft == false and .prerelease == false) | .tag_name' "$STUB_DIR/releases.json" | head -1 ;;
             *'/releases?'*) cat "$STUB_DIR/releases.json" ;;
             *) exit 2 ;;
         esac
@@ -202,229 +221,110 @@ case "$*" in
 esac
 "#;
 
-#[test]
-fn stable_release_requires_merge_and_syncs_version_back_to_dev() {
-    let fixture = Fixture::repository();
-    fixture.git(&["merge", "--no-ff", "dev", "-m", "Merge branch 'dev'"]);
-    fixture.git(&["push", "origin", "main"]);
-    fixture.run(&["prepare", "release"]);
-    assert!(fixture.read("output").contains("version=0.2.0"));
-    assert!(fixture
-        .read("notes.md")
-        .contains("### Fixed\n- Fixed device selection."));
-    fixture.run(&["publish", "release", "0.2.0"]);
-    let released = fixture.git(&["rev-parse", "HEAD"]);
-    fixture.run(&["sync-dev"]);
-    fixture.git(&["merge-base", "--is-ancestor", &released, "HEAD"]);
-    assert!(fixture.read("Cargo.toml").contains("version = \"0.2.0\""));
-    assert_eq!(
-        fixture
-            .git(&["ls-remote", "origin", "refs/heads/dev"])
-            .split_whitespace()
-            .next()
-            .unwrap(),
-        fixture.git(&["rev-parse", "HEAD"])
+fn stable_assets(fixture: &Fixture) {
+    for name in [
+        "shinpi-x86_64.AppImage",
+        "shinpi-x86_64.AppImage.sha256",
+        "shinpi-x86_64.AppImage.zsync",
+        "shinpi-x86_64.flatpak",
+        "shinpi-x86_64.flatpak.sha256",
+        "shinpi.flatpakref",
+        "shinpi.flatpakref.sha256",
+        "shinpi.gpg",
+        "shinpi.gpg.sha256",
+    ] {
+        fixture.write(&format!("dist/{name}"), "checked package");
+    }
+}
+
+fn base_stable(fixture: &Fixture) -> String {
+    let source = fixture.git(&["rev-parse", "HEAD"]);
+    fixture.git(&["tag", "v0.1.0"]);
+    fixture.write(
+        "releases.json",
+        r#"[{"tag_name":"v0.1.0","draft":false,"prerelease":false}]"#,
     );
-    assert!(fixture.read("gh.log").contains("--latest\n"));
-    assert!(fixture
-        .read("gh.log")
-        .contains("workflow run dev.yml --repo owner/repo --ref dev"));
+    source
 }
 
 #[test]
-fn direct_main_commit_never_bumps_tags_or_publishes() {
+fn feature_release_requires_a_dev_merge_with_program_changes() {
     let fixture = Fixture::repository();
-    fixture.write(".github/workflows/test.yml", "uses: actions/checkout@v5\n");
-    fixture.commit("Move build tools to Rust");
-    fixture.run(&["prepare", "release"]);
+    let before = base_stable(&fixture);
+    fixture.git(&["merge", "--no-ff", "dev", "-m", "Merge branch 'dev'"]);
+    let docs_merge = fixture.git(&["rev-parse", "HEAD"]);
+    fixture.git(&["push", "origin", "main"]);
+    fixture.run(&["prepare", "feature", &docs_merge, &before]);
     assert_eq!(fixture.read("output"), "ready=false\n");
-    assert!(fixture.read("Cargo.toml").contains("version = \"0.1.0\""));
-    assert_eq!(fixture.git(&["tag", "--list"]), "");
+
+    fixture.git(&["checkout", "dev"]);
+    fixture.write("src/main.rs", "fn main() { println!(\"ready\"); }\n");
+    fixture.commit("Fix device selection");
+    fixture.git(&["push", "origin", "dev"]);
+    fixture.git(&["checkout", "main"]);
+    fixture.git(&["merge", "--no-ff", "dev", "-m", "Merge branch 'dev'"]);
+    let source = fixture.git(&["rev-parse", "HEAD"]);
+    fixture.git(&["push", "origin", "main"]);
+    fixture.run(&["prepare", "feature", &source, &docs_merge]);
+    let release = fixture.git(&["rev-parse", "HEAD"]);
+    assert!(fixture.read("output").contains("version=0.2.0"));
+    assert_eq!(fixture.read("VERSION"), "0.2.0\n");
+    stable_assets(&fixture);
+    fixture.run(&["publish", "feature", "0.2.0", &source, &release]);
+    assert_eq!(fixture.git(&["rev-parse", "origin/main"]), release);
+    assert!(fixture.read("gh.log").contains("--draft=false --latest"));
+}
+
+#[test]
+fn a_direct_main_update_waits_for_weekly_publication() {
+    let fixture = Fixture::repository();
+    let before = base_stable(&fixture);
+    fixture.write("src/main.rs", "fn main() { println!(\"update\"); }\n");
+    fixture.commit("Fix a dependency");
+    let source = fixture.git(&["rev-parse", "HEAD"]);
+    fixture.git(&["push", "origin", "main"]);
+    fixture.run(&["prepare", "feature", &source, &before]);
+    assert_eq!(fixture.read("output"), "ready=false\n");
+    assert_eq!(fixture.read("VERSION"), "0.1.0\n");
     assert!(!fixture.root.join("gh.log").exists());
 }
 
 #[test]
-fn other_merge_does_not_publish() {
+fn weekly_release_reuses_cutoff_and_does_not_ship_later_commits() {
     let fixture = Fixture::repository();
-    fixture.git(&["merge", "--no-ff", "dev", "-m", "Merge another branch"]);
-    fixture.run(&["prepare", "release"]);
-    assert_eq!(fixture.read("output"), "ready=false\n");
-    assert_eq!(fixture.git(&["tag", "--list"]), "");
-}
-
-#[test]
-fn accepted_dependency_prerelease_reserves_versions_and_leaves_branches_untouched() {
-    let fixture = Fixture::repository();
-    let stable = fixture.git(&["rev-parse", "main"]);
-    let dev = fixture.git(&["rev-parse", "dev"]);
-    let source = pending_dependency(&fixture);
-    fixture.git(&["tag", "v0.1.3", &stable]);
-    fixture.write(
-        "releases.json",
-        r#"[{"tag_name":"v0.1.5","draft":false,"prerelease":true}]"#,
-    );
-    let prepared = fixture
-        .command(&["prepare", "accepted-deps"])
-        .env("DEPS_SOURCE_SHA", &source)
-        .output()
-        .unwrap();
-    assert!(
-        prepared.status.success(),
-        "{}",
-        String::from_utf8_lossy(&prepared.stderr)
-    );
-    assert!(fixture.read("output").ends_with("version=0.1.6\n"));
-    assert_eq!(fixture.git(&["rev-parse", "HEAD^"]), source);
-    fixture.git(&["checkout", "deps"]);
-    fixture.write(".github/workflows/test.yml", "uses: actions/checkout@v5\n");
-    fixture.commit("Update action");
-    fixture.git(&["push", "origin", "deps"]);
+    let before = base_stable(&fixture);
+    fixture.git(&["tag", "release-week/2026-12-04/v0.1.2"]);
+    fixture.write("src/main.rs", "fn main() { println!(\"at cutoff\"); }\n");
+    fixture.commit("Fix a dependency");
+    let cutoff = fixture.git(&["rev-parse", "HEAD"]);
+    fixture.write("src/main.rs", "fn main() { println!(\"after cutoff\"); }\n");
+    fixture.commit("Fix a later dependency");
     let later = fixture.git(&["rev-parse", "HEAD"]);
-
-    fixture.run(&["prepare", "accepted-deps"]);
-    assert!(fixture.read("output").ends_with("version=0.1.6\n"));
-    assert_eq!(fixture.git(&["rev-parse", "HEAD^"]), source);
-    fixture.run(&["publish", "accepted-deps", "0.1.6"]);
-    assert_eq!(fixture.git(&["rev-parse", "origin/main"]), stable);
-    assert_eq!(fixture.git(&["rev-parse", "origin/dev"]), dev);
-    assert_eq!(fixture.git(&["rev-parse", "origin/deps"]), later);
+    fixture.git(&["push", "origin", "main"]);
+    fixture.run(&["prepare", "weekly", &cutoff, &before]);
+    let release = fixture.git(&["rev-parse", "HEAD"]);
+    assert!(fixture.read("output").contains("version=0.1.3"));
+    fixture.run(&["prepare", "weekly", &cutoff, &before]);
+    assert_eq!(fixture.git(&["rev-parse", "HEAD"]), release);
+    stable_assets(&fixture);
+    fixture.run(&["publish", "weekly", "0.1.3", &cutoff, &release]);
+    assert_eq!(fixture.git(&["rev-parse", "v0.1.3"]), release);
     assert!(fixture
-        .read("gh.log")
-        .contains("--prerelease --latest=false"));
-
-    fixture.run(&["prepare", "accepted-deps"]);
+        .git(&["show", "v0.1.3:src/main.rs"])
+        .contains("at cutoff"));
+    fixture.git(&["merge-base", "--is-ancestor", &later, "origin/main"]);
+    assert!(fixture
+        .git(&["show", "origin/main:src/main.rs"])
+        .contains("after cutoff"));
+    assert_eq!(fixture.git(&["show", "origin/main:VERSION"]), "0.1.3");
+    fixture.run(&["prepare", "weekly", &cutoff, &before]);
     assert!(fixture.read("output").ends_with("ready=false\n"));
-}
-
-fn pending_dependency(fixture: &Fixture) -> String {
-    fixture.git(&["checkout", "-b", "deps"]);
-    fixture.write(
-        "Cargo.toml",
-        &fixture
-            .read("Cargo.toml")
-            .replace("example = \"1\"", "example = \"2\""),
-    );
-    fixture.write(
-        "Cargo.lock",
-        &fixture
-            .read("Cargo.lock")
-            .replace("version = \"1.0.0\"", "version = \"2.0.0\""),
-    );
-    fixture.commit("Update example");
-    fixture.git(&["push", "origin", "deps"]);
-    let sha = fixture.git(&["rev-parse", "HEAD"]);
-    fixture.git(&["checkout", "main"]);
-    sha
-}
-
-#[test]
-fn release_is_blocked_until_pending_dependencies_are_tested_on_dev() {
-    let fixture = Fixture::repository();
-    pending_dependency(&fixture);
-    fixture.git(&["merge", "--no-ff", "dev", "-m", "Merge branch 'dev'"]);
-    fixture.git(&["push", "origin", "main"]);
-    fixture.fails(&["prepare", "release"], "Release blocked");
-    assert!(fixture.read("Cargo.toml").contains("version = \"0.1.0\""));
-    assert_eq!(fixture.git(&["tag", "--list"]), "");
-    fixture.git(&["checkout", "dev"]);
-    fixture.git(&[
-        "merge",
-        "--no-ff",
-        "deps",
-        "-m",
-        "Merge dependency updates into dev",
-    ]);
-    fixture.git(&["push", "origin", "dev"]);
-    fixture.git(&["checkout", "main"]);
-    fixture.git(&["merge", "--no-ff", "dev", "-m", "Merge branch 'dev'"]);
-    fixture.git(&["push", "origin", "main"]);
-    fixture.run(&["prepare", "release"]);
-    assert!(fixture.read("output").contains("ready=true"));
-}
-
-#[test]
-fn deps_sync_initializes_a_missing_branch_from_main() {
-    let fixture = Fixture::repository();
-    let main = fixture.git(&["rev-parse", "origin/main"]);
-    fixture.run(&["sync-deps"]);
-    assert_eq!(
-        fixture
-            .git(&["ls-remote", "origin", "refs/heads/deps"])
-            .split_whitespace()
-            .next()
-            .unwrap(),
-        main
-    );
-}
-
-#[test]
-fn deps_sync_preserves_pending_updates_and_takes_main_application_version() {
-    let fixture = Fixture::repository();
-    let pending = pending_dependency(&fixture);
-    let context = Context {
-        root: fixture.root.clone(),
-    };
-    flow::bump(&context, "0.2.0").unwrap();
-    fixture.commit("Version 0.2.0");
-    fixture.git(&["push", "origin", "main"]);
-    let main = fixture.git(&["rev-parse", "HEAD"]);
-    fixture.run(&["sync-deps"]);
-    fixture.git(&["merge-base", "--is-ancestor", &pending, "HEAD"]);
-    fixture.git(&["merge-base", "--is-ancestor", &main, "HEAD"]);
-    assert_eq!(flow::version(&context).unwrap(), [0, 2, 0]);
-    assert!(fixture.read("Cargo.toml").contains("example = \"2\""));
-    assert!(fixture
-        .read("Cargo.lock")
-        .contains("name = \"example\"\nversion = \"2.0.0\""));
-    assert_eq!(
-        fixture
-            .git(&["ls-remote", "origin", "refs/heads/deps"])
-            .split_whitespace()
-            .next()
-            .unwrap(),
-        fixture.git(&["rev-parse", "HEAD"])
-    );
-}
-
-#[test]
-fn deps_sync_stops_on_non_version_conflicts_without_overwriting_remote() {
-    let fixture = Fixture::repository();
-    pending_dependency(&fixture);
-    fixture.git(&["checkout", "deps"]);
-    fixture.write(".github/workflows/test.yml", "uses: actions/checkout@v5\n");
-    fixture.commit("Update pending action");
-    fixture.git(&["push", "origin", "deps"]);
-    let pending = fixture.git(&["rev-parse", "HEAD"]);
-    fixture.git(&["checkout", "main"]);
-    fixture.write(".github/workflows/test.yml", "uses: actions/checkout@v6\n");
-    fixture.commit("Update main action");
-    fixture.git(&["push", "origin", "main"]);
-    fixture.fails(&["sync-deps"], "stopped on a conflict");
-    assert_eq!(
-        fixture
-            .git(&["ls-remote", "origin", "refs/heads/deps"])
-            .split_whitespace()
-            .next()
-            .unwrap(),
-        pending
-    );
-    assert_eq!(fixture.git(&["diff", "--name-only", "--diff-filter=U"]), "");
-}
-
-#[test]
-fn retry_accepts_deps_that_already_points_to_the_release_merge() {
-    let fixture = Fixture::repository();
-    fixture.git(&["merge", "--no-ff", "dev", "-m", "Merge branch 'dev'"]);
-    fixture.git(&["push", "origin", "main"]);
-    fixture.run(&["sync-deps"]);
-    fixture.run(&["prepare", "release"]);
-    assert!(fixture.read("output").ends_with("version=0.2.0\n"));
 }
 
 #[test]
 fn successful_dev_build_deduplication_distinguishes_selected_formats() {
     let fixture = Fixture::new();
-    fixture.write("runs.json", &json!({"workflow_runs":[{"head_sha":"a".repeat(40),"conclusion":"success","display_title":"Development / appimage"}]}).to_string());
+    fixture.write("runs.json", &json!({"workflow_runs":[{"id":7,"head_sha":"a".repeat(40),"conclusion":"success","display_title":"Development / appimage"}]}).to_string());
     fixture.run(&["dev-needed"]);
     assert_eq!(fixture.read("output"), "needed=false\n");
     let output = fixture
@@ -434,7 +334,7 @@ fn successful_dev_build_deduplication_distinguishes_selected_formats() {
         .unwrap();
     assert!(output.status.success());
     assert!(fixture.read("output").ends_with("needed=true\n"));
-    fixture.write("runs.json", &json!({"workflow_runs":[{"head_sha":"b".repeat(40),"conclusion":"success","display_title":"Development / appimage"}]}).to_string());
+    fixture.write("runs.json", &json!({"workflow_runs":[{"id":8,"head_sha":"b".repeat(40),"conclusion":"success","display_title":"Development / appimage"}]}).to_string());
     fixture.run(&["dev-needed"]);
     assert!(fixture.read("output").ends_with("needed=true\n"));
 }
@@ -455,14 +355,14 @@ fn bump_validates_both_files_before_writing() {
 }
 
 #[test]
-fn publication_rejects_wrong_version_and_wrong_tag_commit() {
+fn publication_rejects_a_commit_outside_the_reservation() {
     let fixture = Fixture::repository();
+    let source = fixture.git(&["rev-parse", "HEAD"]);
+    fixture.git(&["tag", "release-week/2026-12-11/v0.1.0"]);
     fixture.fails(
-        &["publish", "release", "0.2.0"],
-        "Build version does not match",
+        &["publish", "weekly", "0.1.0", &source, &"a".repeat(40)],
+        "does not match the reserved stable release",
     );
-    fixture.git(&["tag", "v0.1.0", "dev"]);
-    fixture.fails(&["publish", "release", "0.1.0"], "Tag does not match");
     assert!(!fixture.root.join("gh.log").exists());
 }
 
@@ -486,7 +386,7 @@ fn draft_is_created_only_for_built_commit_without_a_tag() {
     fixture.run(&["draft"]);
     let payload: Value = serde_json::from_str(&fixture.read("payload.json")).unwrap();
     assert_eq!(payload["draft"], true);
-    assert_eq!(payload["prerelease"], true);
+    assert_eq!(payload["prerelease"], false);
     assert_eq!(payload["target_commitish"], "a".repeat(40));
     assert_eq!(payload["body"], "");
     assert!(fixture.read("gh.log").contains("release upload dev"));

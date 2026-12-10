@@ -1,48 +1,64 @@
 name: Check
 
 on:
-  push:
-    branches: [dev]
   pull_request:
-    types: [opened, synchronize, reopened, edited]
-  workflow_dispatch:
-    inputs:
-      source_sha:
-        description: Exact dev commit for the release scan
-        type: string
-        required: true
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main, dev]
 
 permissions:
   contents: read
 
 concurrency:
-  group: check-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  group: check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
-  pre-release:
-    if: github.event_name == 'workflow_dispatch'
+  trivy:
     uses: ./.github/workflows/trivy.yml
-    with:
-      source_sha: ${{ inputs.source_sha }}
-      require_dev_head: true
-  trivy-pr:
-    if: github.event_name == 'pull_request'
-    uses: ./.github/workflows/trivy.yml
-  check:
-    if: always() && !cancelled() && github.event_name != 'workflow_dispatch'
-    needs: trivy-pr
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+  source:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 100
+    env:
+      SHINPI_DEV_DRAFT: "true"
     steps:
-      - name: Enforce dependency rescan
-        env:
-          RESCAN_RESULT: ${{ needs.trivy-pr.result }}
-        run: test "$RESCAN_RESULT" = success || test "$RESCAN_RESULT" = skipped
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: sh .github/scripts/check-infra.sh
       - uses: ./.github/actions/setup
         with:
           cache: check
+          flatpak: ${{ github.base_ref == 'main' && 'test' || '' }}
       - run: sh packaging/check.sh
+      - if: github.base_ref == 'main'
+        run: |
+          sh packaging/appimage/build.sh
+          sh packaging/appimage/check.sh
+          sh packaging/flatpak/build.sh x86_64 test
+          sh packaging/tests/native-flatpak.sh test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.base_ref == 'main'
+        with:
+          name: checked-appimage
+          path: dist/shinpi-x86_64.AppImage*
+          if-no-files-found: error
+  smoke:
+    needs: source
+    if: github.base_ref == 'main'
+    uses: ./.github/workflows/appimage-smoke.yml
+    with:
+      artifact: checked-appimage
+  check:
+    if: always() && !cancelled()
+    needs: [trivy, source, smoke]
+    runs-on: ubuntu-26.04
+    steps:
+      - env:
+          TRIVY: ${{ needs.trivy.result }}
+          SOURCE: ${{ needs.source.result }}
+          SMOKE: ${{ needs.smoke.result }}
+          BASE: ${{ github.base_ref }}
+        run: |
+          test "$TRIVY" = success
+          test "$SOURCE" = success
+          if [ "$BASE" = main ]; then test "$SMOKE" = success; fi

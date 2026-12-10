@@ -9,12 +9,12 @@ const order = (left, right) => {
     return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
 };
 
-export async function scanFindings(directory, expected) {
+export async function scanFindings(directory, expected, now = Date.now()) {
     const source = (await readFile(join(directory, 'source-sha'), 'utf8')).trim();
     const scanned = Date.parse((await readFile(join(directory, 'scanned-at'), 'utf8')).trim());
     if (!/^[a-f0-9]{40}$/.test(expected) || source !== expected ||
-        !Number.isFinite(scanned) || scanned > Date.now() ||
-        Date.now() - scanned > 24 * 3600000) {
+        !Number.isFinite(scanned) || scanned > now ||
+        now - scanned > 24 * 3600000) {
         throw new Error('The vulnerability report is stale or covers another commit');
     }
     const database = JSON.parse(await readFile(join(directory, 'database.json'), 'utf8'));
@@ -44,7 +44,7 @@ export async function scanFindings(directory, expected) {
     }));
 }
 
-export function matchedWaivers(findings, policy, gate, now = Date.now()) {
+export function matchedWaivers(findings, policy, gate) {
     if (gate.SchemaVersion !== 2 || !Array.isArray(gate.Results) ||
         !gate.Results.some(result => result.Type === 'cargo' && result.Packages?.length)) {
         throw new Error('Waiver evaluation did not cover Cargo.lock');
@@ -55,18 +55,17 @@ export function matchedWaivers(findings, policy, gate, now = Date.now()) {
     const waived = new Map();
     for (const result of gate.Results) {
         for (const item of result.ExperimentalModifiedFindings ?? []) {
-            const index = /^shinpi-waiver:(\d+)$/.exec(item.Statement)?.[1];
-            const entry = policy[index];
             const finding = item.Finding;
-            if (item.Status !== 'ignored' || item.Type !== 'vulnerability' ||
-                !entry || entry.id !== finding?.VulnerabilityID) {
-                throw new Error('Unexpected Trivy waiver result');
+            const entries = policy.filter(entry => entry.statement === item.Statement &&
+                entry.id === finding?.VulnerabilityID);
+            if (item.Status !== 'ignored' || item.Type !== 'vulnerability' || entries.length !== 1) {
+                throw new Error('Unexpected Trivy waiver result; each advisory statement must be unique');
             }
             const matched = original.get(key({ id: finding.VulnerabilityID, package: finding.PkgName,
                 installed: finding.InstalledVersion, target: result.Target, platform: result.Type,
                 path: finding.PkgPath, purl: finding.PkgIdentifier?.PURL }));
             if (!matched) throw new Error('Waived finding was absent from the complete scan');
-            if (Date.parse(`${entry.expired_at}T00:00:00Z`) >= now) waived.set(matched, entry);
+            waived.set(matched, entries[0]);
         }
     }
     return waived;
