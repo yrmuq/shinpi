@@ -75,6 +75,11 @@ pub fn update(context: &Context) -> Result<()> {
     let dist = Context {
         root: context.root.join("dist"),
     };
+    for name in &assets {
+        if !dist.root.join(name).is_file() {
+            return Err(format!("Missing build asset: {name}").into());
+        }
+    }
     let checksums = dist.run("sha256sum", &assets)?;
     let mut releases = Vec::new();
     for page in 1.. {

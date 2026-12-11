@@ -437,7 +437,7 @@ fn ordinary_build_removes_previous_optional_bundle() {
 #[test]
 fn missing_assets_and_unverified_uploads_fail_the_draft() {
     let fixture = Fixture::new();
-    fixture.fails(&["draft"], "Command failed");
+    fixture.fails(&["draft"], "Missing build asset");
     assert!(!fixture.root.join("payload.json").exists());
     fixture.assets();
     fixture.write("bad-digest", "");
@@ -485,9 +485,16 @@ fn zsync_detects_replaced_image_even_with_same_size() {
         .unwrap();
     fixture.write(
         "image.AppImage.zsync",
-        &format!("Filename: image.AppImage\nLength: 8\nSHA-1: {digest}\n\n"),
+        &format!("Filename: image.AppImage\nURL: image.AppImage\nLength: 8\nSHA-1: {digest}\n\n"),
     );
     fixture.run(&["check-zsync", "image.AppImage"]);
+    let header = fixture.read("image.AppImage.zsync");
+    fixture.write(
+        "image.AppImage.zsync",
+        &header.replace("URL: image.AppImage", "URL: old.AppImage"),
+    );
+    fixture.fails(&["check-zsync", "image.AppImage"], "download URL");
+    fixture.write("image.AppImage.zsync", &header);
     fixture.write("image.AppImage", "replaced");
     fixture.fails(&["check-zsync", "image.AppImage"], "checksum mismatch");
     fixture.write("image.AppImage", "short");

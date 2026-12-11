@@ -38,6 +38,9 @@ pub fn zsync(context: &Context, path: &Path) -> Result<()> {
     {
         return Err("zsync filename or size mismatch".into());
     }
+    if fields.get("URL") != Some(&name) {
+        return Err("zsync download URL does not match the AppImage name".into());
+    }
     let digest = context.run("sha1sum", &[path.to_str().ok_or("Invalid AppImage path")?])?;
     if fields.get("SHA-1").copied() != digest.split_whitespace().next() {
         return Err("zsync checksum mismatch".into());
