@@ -1200,13 +1200,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let initial_summary = state.borrow().catalog.tr("Scanning for devices…");
     let initial_labels =
         ["Refresh", "Settings", "Quit"].map(|label| state.borrow().catalog.tr(label));
-    if !runtime.block_on(place::install()) {
+    if let Err(error) = runtime.block_on(place::install()) {
+        let state = state.borrow();
+        let cause = if error.detail.is_empty() {
+            state.catalog.tr(error.message)
+        } else {
+            state.catalog.trf(error.message, &[&error.detail])
+        };
         eprintln!(
-            "shinpi: [SHINPI-KWIN] {}",
-            state
-                .borrow()
-                .catalog
-                .tr("KWin positioning unavailable. Using compositor placement.")
+            "shinpi: [{}] {} {}",
+            error.code,
+            cause,
+            state.catalog.tr("Using compositor placement.")
         );
     }
     let tray = runtime

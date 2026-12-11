@@ -6,6 +6,9 @@ if ! flatpak info --user io.github.yrmuq.shinpi >/dev/null 2>&1; then
     flatpak install --user --noninteractive shinpi-ci io.github.yrmuq.shinpi//stable
 fi
 flatpak update --user --noninteractive io.github.yrmuq.shinpi
+actual=$(flatpak info --user --show-commit io.github.yrmuq.shinpi)
+expected=$(ostree --repo=flatpak-repo rev-parse app/io.github.yrmuq.shinpi/x86_64/stable)
+test "$actual" = "$expected"
 flatpak run io.github.yrmuq.shinpi --help
 flatpak run io.github.yrmuq.shinpi --once | target/debug/shinpi-tools check-readings
 flatpak run io.github.yrmuq.shinpi --print-udev-rules | cmp - packaging/70-shinpi.rules

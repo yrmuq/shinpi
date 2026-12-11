@@ -38,6 +38,9 @@ pub fn zsync(context: &Context, path: &Path) -> Result<()> {
     {
         return Err("zsync filename or size mismatch".into());
     }
+    if fields.get("URL") != Some(&name) {
+        return Err("zsync download URL does not match the AppImage name".into());
+    }
     let digest = context.run("sha1sum", &[path.to_str().ok_or("Invalid AppImage path")?])?;
     if fields.get("SHA-1").copied() != digest.split_whitespace().next() {
         return Err("zsync checksum mismatch".into());
@@ -45,9 +48,22 @@ pub fn zsync(context: &Context, path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn github_digests(assets: &[Value], checksums: &str) -> Result<()> {
+    for line in checksums.lines() {
+        let (sha, name) = line.split_once("  ").ok_or("Unexpected checksum format")?;
+        let expected = format!("sha256:{sha}");
+        if !assets.iter().any(|asset| {
+            asset["name"] == name && asset["digest"] == expected && asset["state"] == "uploaded"
+        }) {
+            return Err(format!("GitHub asset digest missing or different for {name}").into());
+        }
+    }
+    Ok(())
+}
+
 pub fn flatpakref(context: &Context) -> Result<()> {
     let key = context.run("base64", &["-w0", "flatpak-repo/shinpi.gpg"])?;
-    fs::write(context.root.join("dist/shinpi.flatpakref"), format!(
+    fs::write(context.root.join("dist/Shinpi.flatpakref"), format!(
         "[Flatpak Ref]\nName=io.github.yrmuq.shinpi\nBranch=stable\nTitle=shinpi\nUrl=https://yrmuq.github.io/shinpi/\nSuggestRemoteName=shinpi\nGPGKey={key}\nRuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo\nIsRuntime=false\n"
     ))?;
     Ok(())

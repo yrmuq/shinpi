@@ -46,15 +46,16 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/package"
           cd "$RUNNER_TEMP/package"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p SHA256SUMS
           if [ "$FORMAT" = flatpak ]; then
-            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p 'shinpi.flatpakref*'
-            sha256sum -c shinpi.flatpakref.sha256
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p Shinpi.flatpakref
+            grep -Fx "$(sha256sum Shinpi.flatpakref)" SHA256SUMS
             flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-            flatpak install --user --noninteractive ./shinpi.flatpakref
+            flatpak install --user --noninteractive ./Shinpi.flatpakref
           else
-            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p 'shinpi-x86_64.AppImage*'
-            sha256sum -c shinpi-x86_64.AppImage.sha256
-            chmod +x shinpi-x86_64.AppImage
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p Shinpi-x86_64.AppImage
+            grep -Fx "$(sha256sum Shinpi-x86_64.AppImage)" SHA256SUMS
+            chmod +x Shinpi-x86_64.AppImage
           fi
       - name: Launch without the other display server
         env:
@@ -64,7 +65,7 @@ jobs:
           if [ "$FORMAT" = flatpak ]; then
             package=io.github.yrmuq.shinpi
           else
-            package="$RUNNER_TEMP/package/shinpi-x86_64.AppImage"
+            package="$RUNNER_TEMP/package/Shinpi-x86_64.AppImage"
           fi
           if [ "$SESSION" = x11 ]; then
             dbus-run-session -- xvfb-run -a sh packaging/tests/gui.sh "$FORMAT" "$SESSION" "$package"

@@ -24,10 +24,9 @@ flatpak-builder --user --arch="$ARCH" --force-clean --disable-rofiles-fuse \
     "flatpak-build/$ARCH" packaging/flatpak/io.github.yrmuq.shinpi.json
 set --
 if [ "$CHANNEL" = stable ]; then
-    set -- --repo-url=https://yrmuq.github.io/shinpi/ --gpg-keys=dist/shinpi.gpg
+    set -- --repo-url=https://yrmuq.github.io/shinpi/ --gpg-keys="$RUNNER_TEMP/shinpi.gpg"
 fi
-flatpak build-bundle "$@" flatpak-repo "dist/shinpi-$ARCH.flatpak" io.github.yrmuq.shinpi "$CHANNEL" --arch="$ARCH"
-(cd dist && sha256sum "shinpi-$ARCH.flatpak" > "shinpi-$ARCH.flatpak.sha256")
+flatpak build-bundle "$@" flatpak-repo "dist/Shinpi-$ARCH.flatpak" io.github.yrmuq.shinpi "$CHANNEL" --arch="$ARCH"
 # --run uses a separate parser and rejects --user.
 dbus-run-session -- flatpak-builder --arch="$ARCH" --run "flatpak-build/$ARCH" \
     packaging/flatpak/io.github.yrmuq.shinpi.json shinpi --help

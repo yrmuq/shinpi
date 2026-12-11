@@ -14,6 +14,8 @@ fn run() -> Result<()> {
     match args.as_slice() {
         ["prepare", mode, source, before] => flow::prepare(&context, mode, source, before),
         ["publish", mode, version, source, commit] => flow::publish(&context, mode, version, source, commit),
+        ["write-checksums"] => flow::checksums(&context, false),
+        ["verify-checksums"] => flow::checksums(&context, true),
         ["dev-needed"] => draft::needed(&context),
         ["draft"] => draft::update(&context),
         ["pin-tool"] => { pins::update(&context)?; Ok(()) },
@@ -27,7 +29,7 @@ fn run() -> Result<()> {
             print!("{body}");
             Ok(())
         }
-        _ => Err("Expected prepare, publish, draft, pin-tool, check-zsync, flatpakref, check-readings or notes".into()),
+        _ => Err("Expected prepare, publish, draft, write-checksums, verify-checksums, pin-tool, check-zsync, flatpakref, check-readings or notes".into()),
     }
 }
 

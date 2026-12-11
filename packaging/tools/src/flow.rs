@@ -308,17 +308,29 @@ pub fn prepare(context: &Context, mode: &str, source: &str, before: &str) -> Res
     release_outputs(&value, &commit)
 }
 
-const STABLE_ASSETS: &[&str] = &[
-    "dist/shinpi-x86_64.AppImage",
-    "dist/shinpi-x86_64.AppImage.sha256",
-    "dist/shinpi-x86_64.AppImage.zsync",
-    "dist/shinpi-x86_64.flatpak",
-    "dist/shinpi-x86_64.flatpak.sha256",
-    "dist/shinpi.flatpakref",
-    "dist/shinpi.flatpakref.sha256",
-    "dist/shinpi.gpg",
-    "dist/shinpi.gpg.sha256",
+const STABLE_PACKAGES: &[&str] = &[
+    "Shinpi-x86_64.AppImage",
+    "Shinpi-x86_64.AppImage.zsync",
+    "Shinpi-x86_64.flatpak",
+    "Shinpi.flatpakref",
 ];
+const MANIFEST: &str = "SHA256SUMS";
+
+pub fn checksums(context: &Context, verify: bool) -> Result<()> {
+    let dist = Context {
+        root: context.root.join("dist"),
+    };
+    let expected = dist.run("sha256sum", STABLE_PACKAGES)?;
+    let manifest = dist.root.join(MANIFEST);
+    if verify {
+        if fs::read_to_string(manifest)? != expected {
+            return Err("SHA256SUMS does not match the stable packages".into());
+        }
+    } else {
+        fs::write(manifest, expected)?;
+    }
+    Ok(())
+}
 
 fn push_main_version(context: &Context) -> Result<bool> {
     let push = ["push", "origin", "HEAD:refs/heads/main"];
@@ -396,11 +408,7 @@ pub fn publish(
     if version(context)? != requested {
         return Err("Built package version differs from the release".into());
     }
-    for asset in STABLE_ASSETS {
-        if !context.root.join(asset).is_file() {
-            return Err(format!("Missing stable release asset: {asset}").into());
-        }
-    }
+    checksums(context, true)?;
     let records = release_records(context)?;
     let existing = records.iter().find(|(name, _, _)| name == &tag);
     if existing.is_some_and(|(_, _, prerelease)| *prerelease) {
@@ -441,9 +449,33 @@ pub fn publish(
                 ],
             )?;
         }
-        let mut upload = vec!["release", "upload", &tag, "--repo", &repo, "--clobber"];
-        upload.extend(STABLE_ASSETS);
-        context.run("gh", &upload)?;
+        let mut names = STABLE_PACKAGES.to_vec();
+        names.push(MANIFEST);
+        let mut upload = vec!["release", "upload", &tag];
+        upload.extend(names.iter().copied());
+        upload.extend(["--repo", &repo, "--clobber"]);
+        let dist = Context {
+            root: context.root.join("dist"),
+        };
+        let expected = dist.run("sha256sum", &names)?;
+        dist.run("gh", &upload)?;
+        let url = context.run(
+            "gh",
+            &[
+                "release", "view", &tag, "--repo", &repo, "--json", "apiUrl", "--jq", ".apiUrl",
+            ],
+        )?;
+        let path = url
+            .trim()
+            .strip_prefix(&format!("https://api.github.com/repos/{repo}/releases/"))
+            .ok_or("Unexpected release API URL")?;
+        let id = path.parse::<u64>()?;
+        let assets = context.api(&format!("repos/{repo}/releases/{id}/assets"), "GET", None)?;
+        let assets = assets.as_array().ok_or("Expected a release asset list")?;
+        if assets.len() != names.len() {
+            return Err("Unexpected assets on the stable release draft".into());
+        }
+        crate::checks::github_digests(assets, &expected)?;
         context.run(
             "gh",
             &[

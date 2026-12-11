@@ -18,45 +18,91 @@ impl RuleReload {
     }
 }
 
-pub async fn install() -> bool {
-    let Ok(conn) = zbus::Connection::session().await else {
-        return false;
-    };
-    let Ok(bus) = zbus::fdo::DBusProxy::new(&conn).await else {
-        return false;
-    };
+pub struct InstallError {
+    pub code: &'static str,
+    pub message: &'static str,
+    pub detail: String,
+}
+
+fn failure(
+    code: &'static str,
+    message: &'static str,
+    cause: impl std::fmt::Display,
+) -> InstallError {
+    InstallError {
+        code,
+        message,
+        detail: cause.to_string(),
+    }
+}
+
+pub async fn install() -> Result<(), InstallError> {
+    let conn = zbus::Connection::session().await.map_err(|error| {
+        failure(
+            "SHINPI-KWIN-SESSION",
+            "Could not connect to the session bus: {}",
+            error,
+        )
+    })?;
+    let bus = zbus::fdo::DBusProxy::new(&conn).await.map_err(|error| {
+        failure(
+            "SHINPI-KWIN-LOOKUP",
+            "Could not query the session bus for KWin: {}",
+            error,
+        )
+    })?;
     if !bus
         .name_has_owner("org.kde.KWin".try_into().unwrap())
         .await
-        .unwrap_or(false)
+        .map_err(|error| {
+            failure(
+                "SHINPI-KWIN-LOOKUP",
+                "Could not query the session bus for KWin: {}",
+                error,
+            )
+        })?
     {
-        return false;
+        return Ok(());
     }
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::config::home().join(".cache"));
     let folder = cache.join("shinpi");
-    if fs::create_dir_all(&folder).is_err() {
-        return false;
-    }
+    fs::create_dir_all(&folder).map_err(|error| {
+        failure(
+            "SHINPI-KWIN-CACHE",
+            "Could not create the KWin script cache: {}",
+            error,
+        )
+    })?;
     let path = folder.join("placer.js");
     let (ready, mut reloaded) = tokio::sync::mpsc::unbounded_channel();
-    if conn
-        .object_server()
+    conn.object_server()
         .at("/shinpi/Placer", RuleReload(ready))
         .await
-        .is_err()
-    {
-        return false;
-    }
-    let Some(destination) = conn.unique_name() else {
-        return false;
-    };
+        .map_err(|error| {
+            failure(
+                "SHINPI-KWIN-CALLBACK",
+                "Could not register the KWin reload callback: {}",
+                error,
+            )
+        })?;
+    let destination = conn.unique_name().ok_or_else(|| {
+        failure(
+            "SHINPI-KWIN-ADDRESS",
+            "The session bus did not assign an address for KWin placement.",
+            "",
+        )
+    })?;
     let destination = serde_json::to_string(destination.as_str()).unwrap();
     let script = format!("const shinpiReadyBus = {destination};\n{SCRIPT}");
-    if fs::write(&path, script).is_err() {
-        return false;
-    }
+    fs::write(&path, script).map_err(|error| {
+        failure(
+            "SHINPI-KWIN-SCRIPT-WRITE",
+            "Could not write the KWin placement script: {}",
+            error,
+        )
+    })?;
     let _ = conn
         .call_method(
             Some("org.kde.KWin"),
@@ -89,9 +135,13 @@ pub async fn install() -> bool {
         .unwrap_or_default()
         .as_nanos();
     let name = format!("shinpiplace{}_{stamp}", std::process::id());
-    if !write_taskbar_rule() {
-        return false;
-    }
+    write_taskbar_rule().map_err(|error| {
+        failure(
+            "SHINPI-KWIN-RULES",
+            "Could not update the KWin taskbar rules: {}",
+            error,
+        )
+    })?;
     let reply = conn
         .call_method(
             Some("org.kde.KWin"),
@@ -100,46 +150,64 @@ pub async fn install() -> bool {
             "loadScript",
             &(path.display().to_string(), name.as_str()),
         )
-        .await;
-    let Ok(reply) = reply else { return false };
-    let Ok(id) = reply.body().deserialize::<i32>() else {
-        return false;
-    };
-    let object = format!("/Scripting/Script{id}");
-    let ran = conn
-        .call_method(
-            Some("org.kde.KWin"),
-            object.as_str(),
-            Some("org.kde.kwin.Script"),
-            "run",
-            &(),
-        )
         .await
-        .is_ok();
-    if ran {
-        let _ = fs::write(name_path, name);
-    }
-    if !ran
-        || conn
-            .call_method(
-                Some("org.kde.KWin"),
-                "/KWin",
-                Some("org.kde.KWin"),
-                "reconfigure",
-                &(),
+        .map_err(|error| {
+            failure(
+                "SHINPI-KWIN-SCRIPT-LOAD",
+                "Could not load the KWin placement script: {}",
+                error,
             )
-            .await
-            .is_err()
-    {
-        return false;
-    }
+        })?;
+    let id = reply.body().deserialize::<i32>().map_err(|error| {
+        failure(
+            "SHINPI-KWIN-SCRIPT-REPLY",
+            "KWin did not return a valid placement script ID: {}",
+            error,
+        )
+    })?;
+    let object = format!("/Scripting/Script{id}");
+    conn.call_method(
+        Some("org.kde.KWin"),
+        object.as_str(),
+        Some("org.kde.kwin.Script"),
+        "run",
+        &(),
+    )
+    .await
+    .map_err(|error| {
+        failure(
+            "SHINPI-KWIN-SCRIPT-RUN",
+            "Could not start the KWin placement script: {}",
+            error,
+        )
+    })?;
+    let _ = fs::write(name_path, name);
+    conn.call_method(
+        Some("org.kde.KWin"),
+        "/KWin",
+        Some("org.kde.KWin"),
+        "reconfigure",
+        &(),
+    )
+    .await
+    .map_err(|error| {
+        failure(
+            "SHINPI-KWIN-RECONFIGURE",
+            "Could not request a KWin rules reload: {}",
+            error,
+        )
+    })?;
     if tokio::time::timeout(Duration::from_secs(5), reloaded.recv())
         .await
         .ok()
         .flatten()
         .is_none()
     {
-        return false;
+        return Err(failure(
+            "SHINPI-KWIN-RELOAD",
+            "KWin did not acknowledge the rules reload within {} seconds.",
+            5,
+        ));
     }
     // configChanged precedes rule loading; this round trip waits for it to finish.
     conn.call_method(
@@ -150,7 +218,14 @@ pub async fn install() -> bool {
         &(),
     )
     .await
-    .is_ok()
+    .map_err(|error| {
+        failure(
+            "SHINPI-KWIN-READY",
+            "Could not confirm KWin had applied the new rules: {}",
+            error,
+        )
+    })?;
+    Ok(())
 }
 
 const TASKBAR_RULE: &str = "\
@@ -170,12 +245,12 @@ noborderrule=2
 ";
 
 /// Rules must be ready before tray surfaces can be created, even on a warm start.
-fn write_taskbar_rule() -> bool {
+fn write_taskbar_rule() -> io::Result<()> {
     let path = crate::config::config_dir()
         .parent()
         .unwrap()
         .join("kwinrulesrc");
-    update_taskbar_rule(&path).is_ok()
+    update_taskbar_rule(&path)
 }
 
 fn update_taskbar_rule(path: &Path) -> io::Result<()> {

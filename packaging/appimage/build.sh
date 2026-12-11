@@ -76,18 +76,15 @@ cp "$ROOT/assets/icon.svg" "$APPDIR/shinpi.svg"
 cp "$APPDIR/shinpi.svg" "$APPDIR/.DirIcon"
 cp "$APPDIR/shinpi.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/shinpi.svg"
 
-OUT="$DIST/shinpi-$ARCH.AppImage"
+OUT="$DIST/Shinpi-$ARCH.AppImage"
 update_info=$(sh "$PACK/update-info.sh" "$ARCH")
 # zsyncmake writes its output in the working directory.
 cd "$DIST"
-set -- "shinpi-$ARCH.AppImage"
 if [ -z "$update_info" ]; then
-    rm -f "$1.zsync"
+    rm -f "$OUT.zsync"
     APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$TOOL" --no-appstream "$APPDIR" "$OUT"
 else
     APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$TOOL" --no-appstream \
         -u "$update_info" "$APPDIR" "$OUT"
-    set -- "$1" "$1.zsync"
 fi
 chmod +x "$OUT"
-sha256sum "$@" > "shinpi-$ARCH.AppImage.sha256"
