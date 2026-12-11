@@ -198,7 +198,9 @@ case "$1" in
         esac
         ;;
     release)
-        if [ "$2" = upload ] && [ "$3" = dev ]; then
+        if [ "$2" = view ]; then
+            printf '%s\n' "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/7"
+        elif [ "$2" = upload ]; then
             shift 3
             while [ "$#" -gt 0 ] && [ "$1" != --repo ]; do
                 sha=$(sha256sum "$1" | cut -d ' ' -f1)

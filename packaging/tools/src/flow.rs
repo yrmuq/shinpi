@@ -449,13 +449,33 @@ pub fn publish(
                 ],
             )?;
         }
-        let mut upload = vec!["release", "upload", &tag, "--repo", &repo, "--clobber"];
-        upload.extend(STABLE_PACKAGES.iter().copied());
-        upload.push(MANIFEST);
+        let mut names = STABLE_PACKAGES.to_vec();
+        names.push(MANIFEST);
+        let mut upload = vec!["release", "upload", &tag];
+        upload.extend(names.iter().copied());
+        upload.extend(["--repo", &repo, "--clobber"]);
         let dist = Context {
             root: context.root.join("dist"),
         };
+        let expected = dist.run("sha256sum", &names)?;
         dist.run("gh", &upload)?;
+        let url = context.run(
+            "gh",
+            &[
+                "release", "view", &tag, "--repo", &repo, "--json", "apiUrl", "--jq", ".apiUrl",
+            ],
+        )?;
+        let path = url
+            .trim()
+            .strip_prefix(&format!("https://api.github.com/repos/{repo}/releases/"))
+            .ok_or("Unexpected release API URL")?;
+        let id = path.parse::<u64>()?;
+        let assets = context.api(&format!("repos/{repo}/releases/{id}/assets"), "GET", None)?;
+        let assets = assets.as_array().ok_or("Expected a release asset list")?;
+        if assets.len() != names.len() {
+            return Err("Unexpected assets on the stable release draft".into());
+        }
+        crate::checks::github_digests(assets, &expected)?;
         context.run(
             "gh",
             &[

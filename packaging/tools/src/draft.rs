@@ -124,15 +124,7 @@ pub fn update(context: &Context) -> Result<()> {
             )?;
         }
     }
-    for line in checksums.lines() {
-        let (sha, name) = line.split_once("  ").ok_or("Unexpected checksum format")?;
-        let expected = format!("sha256:{sha}");
-        if !previous.iter().any(|asset| {
-            asset["name"] == name && asset["digest"] == expected && asset["state"] == "uploaded"
-        }) {
-            return Err(format!("GitHub asset digest missing or different for {name}").into());
-        }
-    }
+    crate::checks::github_digests(previous, &checksums)?;
     println!("{}", string(&release["html_url"])?);
     Ok(())
 }

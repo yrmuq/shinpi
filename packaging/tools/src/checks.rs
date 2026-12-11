@@ -45,6 +45,19 @@ pub fn zsync(context: &Context, path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn github_digests(assets: &[Value], checksums: &str) -> Result<()> {
+    for line in checksums.lines() {
+        let (sha, name) = line.split_once("  ").ok_or("Unexpected checksum format")?;
+        let expected = format!("sha256:{sha}");
+        if !assets.iter().any(|asset| {
+            asset["name"] == name && asset["digest"] == expected && asset["state"] == "uploaded"
+        }) {
+            return Err(format!("GitHub asset digest missing or different for {name}").into());
+        }
+    }
+    Ok(())
+}
+
 pub fn flatpakref(context: &Context) -> Result<()> {
     let key = context.run("base64", &["-w0", "flatpak-repo/shinpi.gpg"])?;
     fs::write(context.root.join("dist/Shinpi.flatpakref"), format!(
