@@ -68,29 +68,14 @@ pub fn update(context: &Context) -> Result<()> {
         println!("Skipping a superseded development build");
         return Ok(());
     }
-    let mut assets = vec![
-        "dist/shinpi-x86_64.AppImage",
-        "dist/shinpi-x86_64.AppImage.sha256",
-    ];
+    let mut assets = vec!["Shinpi-x86_64.AppImage"];
     if std::env::var("INCLUDE_FLATPAK").as_deref() == Ok("true") {
-        assets.extend([
-            "dist/shinpi-x86_64.flatpak",
-            "dist/shinpi-x86_64.flatpak.sha256",
-        ]);
-    }
-    for path in &assets {
-        if !context.root.join(path).is_file() {
-            return Err(format!("Missing build asset: {path}").into());
-        }
+        assets.push("Shinpi-x86_64.flatpak");
     }
     let dist = Context {
         root: context.root.join("dist"),
     };
-    for asset in &assets {
-        if asset.ends_with(".sha256") {
-            dist.run("sha256sum", &["-c", asset.strip_prefix("dist/").unwrap()])?;
-        }
-    }
+    let checksums = dist.run("sha256sum", &assets)?;
     let mut releases = Vec::new();
     for page in 1.. {
         let batch = context.api(
@@ -121,24 +106,31 @@ pub fn update(context: &Context) -> Result<()> {
     let mut args = vec!["release", "upload", "dev"];
     args.extend(assets.iter().copied());
     args.extend(["--repo", &repo, "--clobber"]);
-    context.run("gh", &args)?;
+    dist.run("gh", &args)?;
     // Remove assets left by previous builds when they are absent from this one.
     let previous = context.api(
         &format!("repos/{repo}/releases/{}/assets", id(&release["id"])?),
         "GET",
         None,
     )?;
-    for asset in previous.as_array().ok_or("Expected a release asset list")? {
+    let previous = previous.as_array().ok_or("Expected a release asset list")?;
+    for asset in previous {
         let name = string(&asset["name"])?;
-        if !assets
-            .iter()
-            .any(|path| path.strip_prefix("dist/") == Some(name))
-        {
+        if !assets.contains(&name) {
             context.api(
                 &format!("repos/{repo}/releases/assets/{}", id(&asset["id"])?),
                 "DELETE",
                 None,
             )?;
+        }
+    }
+    for line in checksums.lines() {
+        let (sha, name) = line.split_once("  ").ok_or("Unexpected checksum format")?;
+        let expected = format!("sha256:{sha}");
+        if !previous.iter().any(|asset| {
+            asset["name"] == name && asset["digest"] == expected && asset["state"] == "uploaded"
+        }) {
+            return Err(format!("GitHub asset digest missing or different for {name}").into());
         }
     }
     println!("{}", string(&release["html_url"])?);

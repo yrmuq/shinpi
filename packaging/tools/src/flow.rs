@@ -308,17 +308,29 @@ pub fn prepare(context: &Context, mode: &str, source: &str, before: &str) -> Res
     release_outputs(&value, &commit)
 }
 
-const STABLE_ASSETS: &[&str] = &[
-    "dist/shinpi-x86_64.AppImage",
-    "dist/shinpi-x86_64.AppImage.sha256",
-    "dist/shinpi-x86_64.AppImage.zsync",
-    "dist/shinpi-x86_64.flatpak",
-    "dist/shinpi-x86_64.flatpak.sha256",
-    "dist/shinpi.flatpakref",
-    "dist/shinpi.flatpakref.sha256",
-    "dist/shinpi.gpg",
-    "dist/shinpi.gpg.sha256",
+const STABLE_PACKAGES: &[&str] = &[
+    "Shinpi-x86_64.AppImage",
+    "Shinpi-x86_64.AppImage.zsync",
+    "Shinpi-x86_64.flatpak",
+    "Shinpi.flatpakref",
 ];
+const MANIFEST: &str = "SHA256SUMS";
+
+pub fn checksums(context: &Context, verify: bool) -> Result<()> {
+    let dist = Context {
+        root: context.root.join("dist"),
+    };
+    let expected = dist.run("sha256sum", STABLE_PACKAGES)?;
+    let manifest = dist.root.join(MANIFEST);
+    if verify {
+        if fs::read_to_string(manifest)? != expected {
+            return Err("SHA256SUMS does not match the stable packages".into());
+        }
+    } else {
+        fs::write(manifest, expected)?;
+    }
+    Ok(())
+}
 
 fn push_main_version(context: &Context) -> Result<bool> {
     let push = ["push", "origin", "HEAD:refs/heads/main"];
@@ -396,11 +408,7 @@ pub fn publish(
     if version(context)? != requested {
         return Err("Built package version differs from the release".into());
     }
-    for asset in STABLE_ASSETS {
-        if !context.root.join(asset).is_file() {
-            return Err(format!("Missing stable release asset: {asset}").into());
-        }
-    }
+    checksums(context, true)?;
     let records = release_records(context)?;
     let existing = records.iter().find(|(name, _, _)| name == &tag);
     if existing.is_some_and(|(_, _, prerelease)| *prerelease) {
@@ -442,8 +450,12 @@ pub fn publish(
             )?;
         }
         let mut upload = vec!["release", "upload", &tag, "--repo", &repo, "--clobber"];
-        upload.extend(STABLE_ASSETS);
-        context.run("gh", &upload)?;
+        upload.extend(STABLE_PACKAGES.iter().copied());
+        upload.push(MANIFEST);
+        let dist = Context {
+            root: context.root.join("dist"),
+        };
+        dist.run("gh", &upload)?;
         context.run(
             "gh",
             &[

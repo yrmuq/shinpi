@@ -40,7 +40,7 @@ jobs:
         if: github.base_ref == 'main'
         with:
           name: checked-appimage
-          path: dist/shinpi-x86_64.AppImage*
+          path: dist/Shinpi-x86_64.AppImage
           if-no-files-found: error
   smoke:
     needs: source

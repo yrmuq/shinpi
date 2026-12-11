@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 session=${1:?display server required}
-package="$PWD/dist/shinpi-x86_64.AppImage"
+package="$PWD/dist/Shinpi-x86_64.AppImage"
 . /etc/os-release
 case "$ID" in
     ubuntu)
@@ -13,9 +13,8 @@ case "$ID" in
         ;;
     *) exit 1 ;;
 esac
-(cd dist && sha256sum -c shinpi-x86_64.AppImage.sha256)
-install -m 755 "$package" /tmp/shinpi-x86_64.AppImage
+install -m 755 "$package" /tmp/Shinpi-x86_64.AppImage
 if [ "$session" = x11 ]; then
-    exec dbus-run-session -- xvfb-run -a sh packaging/tests/gui.sh appimage x11 /tmp/shinpi-x86_64.AppImage
+    exec dbus-run-session -- xvfb-run -a sh packaging/tests/gui.sh appimage x11 /tmp/Shinpi-x86_64.AppImage
 fi
-exec dbus-run-session -- sh packaging/tests/gui.sh appimage wayland /tmp/shinpi-x86_64.AppImage
+exec dbus-run-session -- sh packaging/tests/gui.sh appimage wayland /tmp/Shinpi-x86_64.AppImage

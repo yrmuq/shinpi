@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const repo = 'yrmuq/shinpi';
-const assetName = 'shinpi-x86_64.AppImage';
+const assetName = 'Shinpi-x86_64.AppImage';
 const settings = '{"language":"ru","panel_width":360}\n';
 if (process.env.GITHUB_ACTIONS !== 'true') throw new Error('Use an isolated Actions runner');
 const directory = mkdtempSync(join(tmpdir(), 'shinpi-gear-lever-'));
@@ -90,8 +90,12 @@ try {
     mkdirSync(config, { recursive: true });
     writeFileSync(configFile, settings);
     const previousStable = releases.find(item => !item.draft && !item.prerelease &&
-        item.tag_name !== latest && item.assets.some(asset => asset.name === assetName));
-    if (previousStable) verify(previousStable.tag_name, latest);
+        item.tag_name !== latest);
+    if (previousStable?.assets.some(asset => asset.name === assetName)) {
+        verify(previousStable.tag_name, latest);
+    } else if (previousStable) {
+        console.log(`::notice title=AppImage update transition::${previousStable.tag_name} used a different asset name. Install ${assetName} once to use the current update channel.`);
+    }
     integrate(latest);
     try {
         const updates = JSON.parse(gear('--list-updates', '--json')).updates;

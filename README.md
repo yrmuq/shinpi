@@ -93,7 +93,7 @@ Changing the notification toggle, threshold or repeat interval requests a fresh 
 
 ### Release scheme
 
-Stable `X.Y.0` releases ship feature development. Stable `X.Y.Z` releases with `Z > 0` ship dependency and security updates weekly when source changes are available.
+Stable `X.Y.0` releases ship feature development. Stable `X.Y.Z` releases with `Z > 0` ship dependency and security updates weekly when source changes are available. Each stable release provides a combined `SHA256SUMS` manifest.
 
 Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest) or browse [all releases](https://github.com/yrmuq/shinpi/releases). The `dev` draft contains development builds.
 
@@ -103,20 +103,20 @@ Requires `x86_64` Linux, working graphics drivers, a system D-Bus and a StatusNo
 
 Get the AppImage from the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest) or find an earlier build in the [release archive](https://github.com/yrmuq/shinpi/releases).
 
-Import only `shinpi-x86_64.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate it with the desktop. The AppImage embeds a GitHub Releases URL that Gear Lever can use to find the stable `.zsync` file for delta updates.
+Import only `Shinpi-x86_64.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate it with the desktop. The AppImage embeds a GitHub Releases URL that Gear Lever can use to find the stable `.zsync` file for delta updates.
 
 ### Flatpak
 
-Install the `x86_64` stable branch with `shinpi.flatpakref` from the stable release. It uses the signed repository at [yrmuq.github.io/shinpi](https://yrmuq.github.io/shinpi/). `arm64` packages are not built. A development test bundle does not replace this repository.
+Install the `x86_64` stable branch with `Shinpi.flatpakref` from the stable release. It uses the signed repository at [yrmuq.github.io/shinpi](https://yrmuq.github.io/shinpi/). `arm64` packages are not built. A development test bundle does not replace this repository.
 
-Packages are distributed through GitHub Releases; `shinpi` is not listed on Flathub. Open `shinpi.flatpakref` in your software manager to install it. Subsequent updates use `flatpak update` or a compatible desktop software manager. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed Flatpak applications. The standalone `.flatpak` bundle is an additional installation option; prefer `.flatpakref` to configure the signed update remote.
+Packages are distributed through GitHub Releases; `shinpi` is not listed on Flathub. Open `Shinpi.flatpakref` in your software manager to install it. Subsequent updates use `flatpak update` or a compatible desktop software manager. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed Flatpak applications. The standalone `.flatpak` bundle is an additional installation option; prefer `.flatpakref` to configure the signed update remote.
 
 ### HID Access
 
 System battery sources work through the available kernel interfaces, BlueZ or UPower. Some supported HID receivers also need local device-access rules. If Diagnostics reports a permission error, export and install the rules, then reconnect the device:
 
 ```sh
-./shinpi-x86_64.AppImage --print-udev-rules > 70-shinpi.rules
+./Shinpi-x86_64.AppImage --print-udev-rules > 70-shinpi.rules
 sudo install -m 0644 70-shinpi.rules /etc/udev/rules.d/70-shinpi.rules
 sudo udevadm control --reload-rules
 ```

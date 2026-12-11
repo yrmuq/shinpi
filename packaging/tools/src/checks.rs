@@ -47,7 +47,7 @@ pub fn zsync(context: &Context, path: &Path) -> Result<()> {
 
 pub fn flatpakref(context: &Context) -> Result<()> {
     let key = context.run("base64", &["-w0", "flatpak-repo/shinpi.gpg"])?;
-    fs::write(context.root.join("dist/shinpi.flatpakref"), format!(
+    fs::write(context.root.join("dist/Shinpi.flatpakref"), format!(
         "[Flatpak Ref]\nName=io.github.yrmuq.shinpi\nBranch=stable\nTitle=shinpi\nUrl=https://yrmuq.github.io/shinpi/\nSuggestRemoteName=shinpi\nGPGKey={key}\nRuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo\nIsRuntime=false\n"
     ))?;
     Ok(())

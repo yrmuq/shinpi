@@ -80,6 +80,7 @@ jobs:
         run: |
           sh packaging/release/build.sh
           sh packaging/flatpak/publish.sh
+          "$SHINPI_TOOLS" write-checksums
           sh packaging/flatpak/check.sh
           sh packaging/tests/native-flatpak.sh stable
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -140,9 +141,7 @@ jobs:
           name: stable-packages
           path: dist
       - name: Verify transferred assets before deploying
-        run: |
-          cd dist
-          for manifest in *.sha256; do sha256sum -c "$manifest"; done
+        run: '"$SHINPI_TOOLS" verify-checksums'
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: pages

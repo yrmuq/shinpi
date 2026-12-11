@@ -9,9 +9,6 @@ test -n "$ID"
 printf 'signing preflight' | gpg --batch --yes --local-user "$ID" --detach-sign > "$RUNNER_TEMP/signature"
 printf 'GNUPGHOME=%s\nFLATPAK_GPG_ID=%s\n' "$GNUPGHOME" "$ID" >> "$GITHUB_ENV"
 gpg --export "$ID" > "$RUNNER_TEMP/shinpi.gpg"
-mkdir -p dist
-cp "$RUNNER_TEMP/shinpi.gpg" dist/shinpi.gpg
-(cd dist && sha256sum shinpi.gpg > shinpi.gpg.sha256)
 # Keep signed history so installed applications can update without replacing their remote.
 STATUS=$(curl -L --retry 3 -o "$RUNNER_TEMP/previous.gpg" -w '%{http_code}' https://yrmuq.github.io/shinpi/shinpi.gpg)
 case "$STATUS" in

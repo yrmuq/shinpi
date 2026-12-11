@@ -164,16 +164,7 @@ impl Fixture {
     }
 
     fn assets(&self) {
-        self.write("dist/shinpi-x86_64.AppImage", "image");
-        let output = Command::new("sha256sum")
-            .current_dir(self.root.join("dist"))
-            .arg("shinpi-x86_64.AppImage")
-            .output()
-            .unwrap();
-        self.write(
-            "dist/shinpi-x86_64.AppImage.sha256",
-            std::str::from_utf8(&output.stdout).unwrap(),
-        );
+        self.write("dist/Shinpi-x86_64.AppImage", "image");
     }
 }
 
@@ -194,14 +185,30 @@ case "$1" in
             *'/actions/runs/'*'/jobs?'*) cat "$STUB_DIR/jobs.json" ;;
             *'/actions/workflows/dev.yml/runs?'*) cat "$STUB_DIR/runs.json" ;;
             *'/git/ref/heads/dev'*) cat "$STUB_DIR/ref.json" ;;
-            *'/assets '*) cat "$STUB_DIR/assets.json" ;;
+            *'/assets '*)
+                if [ -f "$STUB_DIR/uploaded.json" ]; then
+                    jq -s 'add' "$STUB_DIR/assets.json" "$STUB_DIR/uploaded.json"
+                else
+                    cat "$STUB_DIR/assets.json"
+                fi ;;
             *'@tsv'*'/releases?'*) jq -r '.[] | [.tag_name, .draft, .prerelease] | @tsv' "$STUB_DIR/releases.json" ;;
             *'/releases/latest'*) jq -r '.[] | select(.draft == false and .prerelease == false) | .tag_name' "$STUB_DIR/releases.json" | head -1 ;;
             *'/releases?'*) cat "$STUB_DIR/releases.json" ;;
             *) exit 2 ;;
         esac
         ;;
-    release|workflow) ;;
+    release)
+        if [ "$2" = upload ] && [ "$3" = dev ]; then
+            shift 3
+            while [ "$#" -gt 0 ] && [ "$1" != --repo ]; do
+                sha=$(sha256sum "$1" | cut -d ' ' -f1)
+                if [ -f "$STUB_DIR/bad-digest" ]; then sha=bad; fi
+                jq -n --arg name "$1" --arg digest "sha256:$sha" \
+                    '{name:$name,digest:$digest,state:"uploaded"}'
+                shift
+            done | jq -s . > "$STUB_DIR/uploaded.json"
+        fi ;;
+    workflow) ;;
     *) exit 2 ;;
 esac
 "#;
@@ -223,18 +230,14 @@ esac
 
 fn stable_assets(fixture: &Fixture) {
     for name in [
-        "shinpi-x86_64.AppImage",
-        "shinpi-x86_64.AppImage.sha256",
-        "shinpi-x86_64.AppImage.zsync",
-        "shinpi-x86_64.flatpak",
-        "shinpi-x86_64.flatpak.sha256",
-        "shinpi.flatpakref",
-        "shinpi.flatpakref.sha256",
-        "shinpi.gpg",
-        "shinpi.gpg.sha256",
+        "Shinpi-x86_64.AppImage",
+        "Shinpi-x86_64.AppImage.zsync",
+        "Shinpi-x86_64.flatpak",
+        "Shinpi.flatpakref",
     ] {
         fixture.write(&format!("dist/{name}"), "checked package");
     }
+    fixture.run(&["write-checksums"]);
 }
 
 fn base_stable(fixture: &Fixture) -> String {
@@ -415,7 +418,7 @@ fn ordinary_build_removes_previous_optional_bundle() {
     );
     fixture.write(
         "assets.json",
-        r#"[{"name":"shinpi-x86_64.flatpak","id":8},{"name":"shinpi-x86_64.AppImage","id":9},{"name":"shinpi-x86_64.AppImage.zsync","id":10}]"#,
+        r#"[{"name":"Shinpi-x86_64.flatpak","id":8},{"name":"Shinpi-x86_64.AppImage","id":9},{"name":"Shinpi-x86_64.AppImage.zsync","id":10}]"#,
     );
     fixture.run(&["draft"]);
     let log = fixture.read("gh.log");
@@ -430,17 +433,17 @@ fn ordinary_build_removes_previous_optional_bundle() {
 }
 
 #[test]
-fn missing_assets_or_bad_checksums_block_draft() {
+fn missing_assets_and_unverified_uploads_fail_the_draft() {
     let fixture = Fixture::new();
-    fixture.fails(&["draft"], "Missing build asset");
-    fixture.assets();
-    fixture.write("dist/shinpi-x86_64.AppImage", "corrupt");
     fixture.fails(&["draft"], "Command failed");
     assert!(!fixture.root.join("payload.json").exists());
+    fixture.assets();
+    fixture.write("bad-digest", "");
+    fixture.fails(&["draft"], "GitHub asset digest missing or different");
 }
 
 #[test]
-fn flatpak_bundle_requires_explicit_selection_and_matching_checksums() {
+fn flatpak_bundle_requires_explicit_selection_and_is_verified_after_upload() {
     let fixture = Fixture::new();
     fixture.assets();
     let output = fixture
@@ -449,16 +452,7 @@ fn flatpak_bundle_requires_explicit_selection_and_matching_checksums() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    fixture.write("dist/shinpi-x86_64.flatpak", "flatpak");
-    let output = Command::new("sha256sum")
-        .current_dir(fixture.root.join("dist"))
-        .arg("shinpi-x86_64.flatpak")
-        .output()
-        .unwrap();
-    fixture.write(
-        "dist/shinpi-x86_64.flatpak.sha256",
-        std::str::from_utf8(&output.stdout).unwrap(),
-    );
+    fixture.write("dist/Shinpi-x86_64.flatpak", "flatpak");
     let output = fixture
         .command(&["draft"])
         .env("INCLUDE_FLATPAK", "true")
@@ -471,7 +465,7 @@ fn flatpak_bundle_requires_explicit_selection_and_matching_checksums() {
     );
     assert!(fixture
         .read("gh.log")
-        .contains("dist/shinpi-x86_64.flatpak dist/shinpi-x86_64.flatpak.sha256"));
+        .contains("release upload dev Shinpi-x86_64.AppImage Shinpi-x86_64.flatpak"));
 }
 
 #[test]
@@ -561,12 +555,35 @@ fn corrupt_download_or_unexpected_url_never_changes_pin() {
 }
 
 #[test]
+fn stable_checksum_manifest_covers_only_the_release_packages() {
+    let fixture = Fixture::new();
+    stable_assets(&fixture);
+    fixture.run(&["verify-checksums"]);
+    let manifest = fixture.read("dist/SHA256SUMS");
+    let names = manifest
+        .lines()
+        .map(|line| line.split_once("  ").unwrap().1)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            "Shinpi-x86_64.AppImage",
+            "Shinpi-x86_64.AppImage.zsync",
+            "Shinpi-x86_64.flatpak",
+            "Shinpi.flatpakref",
+        ]
+    );
+    fixture.write("dist/Shinpi-x86_64.AppImage.zsync", "changed");
+    fixture.fails(&["verify-checksums"], "SHA256SUMS does not match");
+}
+
+#[test]
 fn flatpakref_preserves_update_identity_and_public_key() {
     let fixture = Fixture::new();
     fixture.write("flatpak-repo/shinpi.gpg", "public key");
     fs::create_dir(fixture.root.join("dist")).unwrap();
     fixture.run(&["flatpakref"]);
-    let text = fixture.read("dist/shinpi.flatpakref");
+    let text = fixture.read("dist/Shinpi.flatpakref");
     for line in [
         "Name=io.github.yrmuq.shinpi\n",
         "Branch=stable\n",

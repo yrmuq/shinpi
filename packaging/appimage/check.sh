@@ -4,7 +4,7 @@ export APPIMAGE_EXTRACT_AND_RUN=1
 root=$(pwd)
 inspection=$(mktemp -d)
 trap 'find "$inspection" -depth -delete' EXIT
-package="$root/dist/shinpi-$(uname -m).AppImage"
+package="$root/dist/Shinpi-$(uname -m).AppImage"
 (cd "$inspection" && env -u APPIMAGE_EXTRACT_AND_RUN "$package" --appimage-extract >/dev/null)
 find "$inspection/squashfs-root" \( -type f -o -type l \) -name '*.so*' -printf '%f\n' |
 while IFS= read -r library; do
@@ -14,16 +14,15 @@ while IFS= read -r library; do
     fi
 done
 ARCH=$(uname -m)
-dist/shinpi-$ARCH.AppImage --help
-dist/shinpi-$ARCH.AppImage --once | target/debug/shinpi-tools check-readings
-dist/shinpi-$ARCH.AppImage --print-udev-rules | cmp - packaging/70-shinpi.rules
-(cd dist && sha256sum -c shinpi-$ARCH.AppImage.sha256)
+dist/Shinpi-$ARCH.AppImage --help
+dist/Shinpi-$ARCH.AppImage --once | target/debug/shinpi-tools check-readings
+dist/Shinpi-$ARCH.AppImage --print-udev-rules | cmp - packaging/70-shinpi.rules
 expected=$(sh packaging/appimage/update-info.sh "$ARCH")
-actual=$(env -u APPIMAGE_EXTRACT_AND_RUN dist/shinpi-$ARCH.AppImage --appimage-updateinformation)
+actual=$(env -u APPIMAGE_EXTRACT_AND_RUN dist/Shinpi-$ARCH.AppImage --appimage-updateinformation)
 test "$actual" = "$expected"
 if [ -z "$expected" ]; then
-    test ! -e "dist/shinpi-$ARCH.AppImage.zsync"
+    test ! -e "dist/Shinpi-$ARCH.AppImage.zsync"
     exit 0
 fi
-test -s "dist/shinpi-$ARCH.AppImage.zsync"
-target/debug/shinpi-tools check-zsync "dist/shinpi-$ARCH.AppImage"
+test -s "dist/Shinpi-$ARCH.AppImage.zsync"
+target/debug/shinpi-tools check-zsync "dist/Shinpi-$ARCH.AppImage"

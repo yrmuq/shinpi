@@ -16,8 +16,8 @@
 - `ui/app.slint` — панели устройств/уведомлений, настройки с Dev и Reset, «О программе» с таблицей компонентов и дочерние диалоги добавления/редактирования/диагностики; `slint` с `FemtoVG`.
 - `packaging/` — desktop entry и правила `udev` для поддерживаемых HID.
 - `tests/placement.mjs` — размещение у четырёх сторон панели и границ экрана, поздняя идентификация окон и исключение панелей трея из панели задач.
-- `.github/workflows/check.yml`, `dev.yml`, `appimage-smoke.yml` — проверка PR, сборка x86_64 AppImage и черновика dev, разовый Flatpak и запуск AppImage в Wayland/X11 на Ubuntu и Fedora.
-- `.github/workflows/release.yml`, `packaging/release/`, `packaging/tools/src/flow.rs` — стабильный выпуск после merge dev или по пятничной отсечке main, резервирование версий, публикация проверенных пакетов и обновление версии.
+- `.github/workflows/check.yml`, `dev.yml`, `appimage-smoke.yml` — проверка PR, сборка x86_64 AppImage и разового Flatpak для черновика dev, проверка GitHub digest пакетов черновика и запуск AppImage в Wayland/X11 на Ubuntu и Fedora.
+- `.github/workflows/release.yml`, `packaging/release/`, `packaging/tools/src/flow.rs` — стабильный выпуск после merge dev или по пятничной отсечке main, резервирование версий, публикация проверенных пакетов с единым `SHA256SUMS` и обновление версии.
 - `.github/workflows/sync-dev.yml` — синхронизация main → dev и постановка dev-сборки.
 - `.github/dependabot.yml`, `packaging/dependencies/` — еженедельные PR Cargo, GitHub Actions и платформенных версий в main, вливание совместимых обновлений по результатам проверок.
 - `.github/workflows/trivy.yml`, `trivy-scheduled.yml`, `packaging/security/` — сканы PR и точного dev SHA, еженедельная проверка main, исправления и исключения.

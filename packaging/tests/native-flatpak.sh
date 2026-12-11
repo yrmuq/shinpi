@@ -15,7 +15,7 @@ case "$channel" in
     test)
         runtime=$(jq -er '."runtime-version"' packaging/flatpak/io.github.yrmuq.shinpi.json)
         flatpak install --user --noninteractive flathub "org.freedesktop.Platform//$runtime"
-        flatpak install --user --noninteractive --bundle dist/shinpi-x86_64.flatpak
+        flatpak install --user --noninteractive --bundle dist/Shinpi-x86_64.flatpak
         ;;
     *) exit 1 ;;
 esac
