@@ -60,10 +60,12 @@ pub fn source_format(name: &str) -> Option<String> {
 
 fn locate_icon(name: &str) -> Option<PathBuf> {
     let mut seen = std::collections::HashSet::new();
+    let flatpak = crate::config::in_flatpak();
+    let roots = icon_roots(flatpak);
     let theme = icon_theme_name();
-    find_icon(&theme, name, &mut seen)
-        .or_else(|| find_icon("breeze", name, &mut seen))
-        .or_else(|| find_icon("hicolor", name, &mut seen))
+    find_icon_in_roots(&theme, name, &roots, flatpak, &mut seen)
+        .or_else(|| find_icon_in_roots("breeze", name, &roots, flatpak, &mut seen))
+        .or_else(|| find_icon_in_roots("hicolor", name, &roots, flatpak, &mut seen))
 }
 
 fn icon_theme_name() -> String {
@@ -74,12 +76,11 @@ fn icon_theme_name() -> String {
             }
         }
     }
-    let gtk = crate::config::desktop_config_dir()
-        .join("gtk-3.0")
-        .join("settings.ini");
-    if let Some(name) = ini_value(&gtk, "Settings", "gtk-icon-theme-name") {
-        if !name.is_empty() {
-            return name;
+    for path in gtk_settings_paths() {
+        if let Some(name) = ini_value(&path, "Settings", "gtk-icon-theme-name") {
+            if !name.is_empty() {
+                return name;
+            }
         }
     }
     "breeze".into()
@@ -89,6 +90,18 @@ fn kdeglobals_paths() -> [PathBuf; 2] {
     [
         crate::config::desktop_config_dir().join("kdeglobals"),
         crate::config::home().join(".config").join("kdeglobals"),
+    ]
+}
+
+fn gtk_settings_paths() -> [PathBuf; 2] {
+    [
+        crate::config::desktop_config_dir()
+            .join("gtk-3.0")
+            .join("settings.ini"),
+        crate::config::home()
+            .join(".config")
+            .join("gtk-3.0")
+            .join("settings.ini"),
     ]
 }
 
@@ -118,20 +131,152 @@ fn icon_roots(flatpak: bool) -> Vec<PathBuf> {
     roots
 }
 
-fn find_icon(
+fn remap_host_icon_path(target: &Path) -> Option<PathBuf> {
+    if let Ok(rest) = target.strip_prefix("/usr/share/icons") {
+        return Some(Path::new("/run/host/share/icons").join(rest));
+    }
+    if let Some(host_data) = std::env::var_os("HOST_XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+    {
+        if let Ok(rest) = target.strip_prefix(host_data.join("icons")) {
+            return Some(Path::new("/run/host/user-share/icons").join(rest));
+        }
+    }
+    let user_icons = crate::config::home()
+        .join(".local")
+        .join("share")
+        .join("icons");
+    if let Ok(rest) = target.strip_prefix(&user_icons) {
+        return Some(Path::new("/run/host/user-share/icons").join(rest));
+    }
+    None
+}
+
+fn resolve_host_path(path: &Path, flatpak: bool) -> Option<PathBuf> {
+    if !flatpak {
+        return Some(path.to_path_buf());
+    }
+    use std::path::Component;
+    // Resolve component-by-component so absolute symlinks inside /run/host/* are remapped.
+    let mut parts: Vec<std::ffi::OsString> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::RootDir => parts.push(std::ffi::OsString::from("/")),
+            Component::CurDir => {}
+            Component::ParentDir => parts.push(std::ffi::OsString::from("..")),
+            Component::Normal(segment) => parts.push(segment.to_os_string()),
+            Component::Prefix(_) => parts.push(component.as_os_str().to_os_string()),
+        }
+    }
+    let mut current = PathBuf::new();
+    let mut index = 0;
+    let mut hops = 0;
+    while index < parts.len() {
+        let part = &parts[index];
+        index += 1;
+        if part == ".." {
+            current.pop();
+            continue;
+        }
+        current.push(part);
+        let next_path = match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let target = std::fs::read_link(&current).ok()?;
+                if target.is_absolute() {
+                    Some(remap_host_icon_path(&target).unwrap_or(target))
+                } else {
+                    Some(
+                        current
+                            .parent()
+                            .unwrap_or_else(|| Path::new("/"))
+                            .join(target),
+                    )
+                }
+            }
+            Ok(_) => None,
+            Err(_) => remap_host_icon_path(&current).filter(|remapped| remapped != &current),
+        };
+        if let Some(next) = next_path {
+            hops += 1;
+            if hops > 32 {
+                return None;
+            }
+            let mut rebuilt: Vec<std::ffi::OsString> = Vec::new();
+            for component in next.components() {
+                match component {
+                    Component::RootDir => rebuilt.push(std::ffi::OsString::from("/")),
+                    Component::CurDir => {}
+                    Component::ParentDir => rebuilt.push(std::ffi::OsString::from("..")),
+                    Component::Normal(segment) => rebuilt.push(segment.to_os_string()),
+                    Component::Prefix(_) => rebuilt.push(component.as_os_str().to_os_string()),
+                }
+            }
+            rebuilt.extend_from_slice(&parts[index..]);
+            parts = rebuilt;
+            current.clear();
+            index = 0;
+        }
+    }
+    Some(current)
+}
+
+fn resolve_icon_file(path: &Path, flatpak: bool) -> Option<PathBuf> {
+    if !flatpak {
+        return path.is_file().then(|| path.to_path_buf());
+    }
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if meta.file_type().is_file() {
+        return Some(path.to_path_buf());
+    }
+    if meta.file_type().is_symlink() {
+        let resolved = resolve_host_path(path, true)?;
+        return resolved.is_file().then_some(resolved);
+    }
+    None
+}
+
+fn find_icon_in_roots(
     theme: &str,
     name: &str,
+    roots: &[PathBuf],
+    flatpak: bool,
     seen: &mut std::collections::HashSet<String>,
 ) -> Option<PathBuf> {
     if theme.is_empty() || !seen.insert(theme.to_string()) {
         return None;
     }
-    let root = icon_roots(crate::config::in_flatpak())
-        .into_iter()
-        .map(|dir| dir.join(theme))
-        .find(|dir| dir.join("index.theme").is_file())?;
-    let index = parse_index(&root.join("index.theme"));
-    let mut dirs = index.dirs;
+    let mut theme_roots = Vec::new();
+    for base in roots {
+        let candidate = base.join(theme);
+        if let Some(resolved) = resolve_host_path(&candidate, flatpak) {
+            if resolved.is_dir() && !theme_roots.contains(&resolved) {
+                theme_roots.push(resolved);
+            }
+        }
+    }
+    if theme_roots.is_empty() {
+        return None;
+    }
+    let mut dirs = Vec::new();
+    let mut seen_dirs = std::collections::HashSet::new();
+    let mut inherits = Vec::new();
+    let mut seen_inherits = std::collections::HashSet::new();
+    for root in &theme_roots {
+        if let Some(index_path) = resolve_icon_file(&root.join("index.theme"), flatpak) {
+            let index = parse_index(&index_path);
+            for dir in index.dirs {
+                if seen_dirs.insert(dir.rel.clone()) {
+                    dirs.push(dir);
+                }
+            }
+            for parent in index.inherits {
+                if seen_inherits.insert(parent.clone()) {
+                    inherits.push(parent);
+                }
+            }
+        }
+    }
     dirs.sort_by_key(|dir| {
         if dir.size == 22 && !dir.scalable {
             0
@@ -141,16 +286,24 @@ fn find_icon(
             (dir.size - 22).abs().min(70)
         }
     });
-    for dir in &dirs {
-        for ext in ["svg", "png"] {
-            let path = root.join(&dir.rel).join(format!("{name}.{ext}"));
-            if path.is_file() {
-                return Some(path);
+    for root in &theme_roots {
+        for dir in &dirs {
+            let Some(subdir) = resolve_host_path(&root.join(&dir.rel), flatpak) else {
+                continue;
+            };
+            if !subdir.is_dir() {
+                continue;
+            }
+            for ext in ["svg", "png"] {
+                let candidate = subdir.join(format!("{name}.{ext}"));
+                if let Some(found) = resolve_icon_file(&candidate, flatpak) {
+                    return Some(found);
+                }
             }
         }
     }
-    for parent in index.inherits {
-        if let Some(found) = find_icon(&parent, name, seen) {
+    for parent in inherits {
+        if let Some(found) = find_icon_in_roots(&parent, name, roots, flatpak, seen) {
             return Some(found);
         }
     }
@@ -237,8 +390,10 @@ fn ini_value(path: &Path, section_name: &str, key_name: &str) -> Option<String> 
             continue;
         }
         if section == section_name {
-            if let Some(value) = line.strip_prefix(&format!("{key_name}=")) {
-                return Some(value.trim().to_string());
+            if let Some((key, value)) = line.split_once('=') {
+                if key.trim() == key_name {
+                    return Some(value.trim().to_string());
+                }
             }
         }
     }
@@ -275,7 +430,7 @@ fn should_tint(path: &Path) -> bool {
 }
 
 fn load_slint_image(path: &Path) -> Option<slint::Image> {
-    if path.extension()?.to_str()? == "svg" {
+    if path.extension()?.to_str()?.eq_ignore_ascii_case("svg") {
         svg_image(&std::fs::read(path).ok()?)
     } else {
         slint::Image::load_from_path(path).ok()
@@ -431,6 +586,47 @@ mod tests {
         assert!(!icon_roots(false)
             .iter()
             .any(|root| root == user || root == system));
+    }
+
+    #[test]
+    fn flatpak_remaps_host_symlinks_and_searches_all_matching_theme_roots() {
+        assert_eq!(
+            remap_host_icon_path(Path::new("/usr/share/icons/breeze/devices/22/input-mouse.svg")),
+            Some(PathBuf::from(
+                "/run/host/share/icons/breeze/devices/22/input-mouse.svg"
+            ))
+        );
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("shinpi-icons-{}-{stamp}", std::process::id()));
+        let first = base.join("user");
+        let second = base.join("system");
+        std::fs::create_dir_all(first.join("demo/cursors")).unwrap();
+        std::fs::write(
+            first.join("demo/index.theme"),
+            "[Icon Theme]
+Directories=cursors
+",
+        )
+        .unwrap();
+        std::fs::create_dir_all(second.join("demo/devices/22")).unwrap();
+        std::fs::write(
+            second.join("demo/index.theme"),
+            "[Icon Theme]
+Directories=devices/22
+[devices/22]
+Size=22
+",
+        )
+        .unwrap();
+        let icon = second.join("demo/devices/22/input-mouse.svg");
+        std::fs::write(&icon, "<svg/>").unwrap();
+        let mut seen = std::collections::HashSet::new();
+        let found = find_icon_in_roots("demo", "input-mouse", &[first, second], false, &mut seen);
+        assert_eq!(found, Some(icon));
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
