@@ -591,7 +591,9 @@ mod tests {
     #[test]
     fn flatpak_remaps_host_symlinks_and_searches_all_matching_theme_roots() {
         assert_eq!(
-            remap_host_icon_path(Path::new("/usr/share/icons/breeze/devices/22/input-mouse.svg")),
+            remap_host_icon_path(Path::new(
+                "/usr/share/icons/breeze/devices/22/input-mouse.svg"
+            )),
             Some(PathBuf::from(
                 "/run/host/share/icons/breeze/devices/22/input-mouse.svg"
             ))
@@ -600,7 +602,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let base = std::env::temp_dir().join(format!("shinpi-icons-{}-{stamp}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("shinpi-icons-{}-{stamp}", std::process::id()));
         let first = base.join("user");
         let second = base.join("system");
         std::fs::create_dir_all(first.join("demo/cursors")).unwrap();
