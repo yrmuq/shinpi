@@ -74,6 +74,16 @@ test('popup stays beside all panel edges and inside the selected output', () => 
     assert.equal(context.isPopup({ caption: 'shinpi-devices', resourceClass: 'another-app' }), false);
 });
 
+test('KWin recognizes Flatpak panels before the caption and after app ID substitution', () => {
+    const app = 'io.github.yrmuq.shinpi';
+    assert.equal(context.isPopup({ resourceClass: app + '.shinpi-popup-devices' }), true);
+    assert.equal(context.isNotice({ resourceClass: app + '.shinpi-popup-notices' }), true);
+    assert.equal(context.isPopup({ resourceClass: app, caption: 'shinpi-devices' }), true);
+    assert.equal(context.isNotice({ resourceClass: app, caption: 'shinpi-notices' }), true);
+    assert.equal(context.isPopup({ resourceClass: app, caption: 'shinpi' }), false);
+    assert.equal(context.isPopup({ resourceClass: app + '.other', caption: 'shinpi-devices' }), false);
+});
+
 test('a growing device list remains anchored to each panel edge', () => {
     const output = { geometry: { x: 0, y: 0, width: 1200, height: 800 }, devicePixelRatio: 1.25 };
     const area = { x: 40, y: 40, width: 1120, height: 720 };

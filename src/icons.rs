@@ -74,8 +74,7 @@ fn icon_theme_name() -> String {
             }
         }
     }
-    let gtk = crate::config::home()
-        .join(".config")
+    let gtk = crate::config::desktop_config_dir()
         .join("gtk-3.0")
         .join("settings.ini");
     if let Some(name) = ini_value(&gtk, "Settings", "gtk-icon-theme-name") {
@@ -88,15 +87,12 @@ fn icon_theme_name() -> String {
 
 fn kdeglobals_paths() -> [PathBuf; 2] {
     [
-        crate::config::config_dir()
-            .parent()
-            .unwrap_or(Path::new("/"))
-            .join("kdeglobals"),
+        crate::config::desktop_config_dir().join("kdeglobals"),
         crate::config::home().join(".config").join("kdeglobals"),
     ]
 }
 
-fn icon_roots() -> Vec<PathBuf> {
+fn icon_roots(flatpak: bool) -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(home) = std::env::var_os("XDG_DATA_HOME") {
         roots.push(PathBuf::from(home).join("icons"));
@@ -108,6 +104,10 @@ fn icon_roots() -> Vec<PathBuf> {
             .join("icons"),
     );
     roots.push(crate::config::home().join(".icons"));
+    if flatpak {
+        roots.push(PathBuf::from("/run/host/user-share/icons"));
+        roots.push(PathBuf::from("/run/host/share/icons"));
+    }
     if let Some(paths) = std::env::var_os("XDG_DATA_DIRS") {
         for dir in std::env::split_paths(&paths) {
             roots.push(dir.join("icons"));
@@ -126,7 +126,7 @@ fn find_icon(
     if theme.is_empty() || !seen.insert(theme.to_string()) {
         return None;
     }
-    let root = icon_roots()
+    let root = icon_roots(crate::config::in_flatpak())
         .into_iter()
         .map(|dir| dir.join(theme))
         .find(|dir| dir.join("index.theme").is_file())?;
@@ -419,6 +419,20 @@ mod tests {
         });
         SVG_IMAGES.with(|images| images.borrow_mut().clear());
     }
+    #[test]
+    fn flatpak_searches_user_and_system_host_icons_before_runtime_icons() {
+        let roots = icon_roots(true);
+        let user = Path::new("/run/host/user-share/icons");
+        let system = Path::new("/run/host/share/icons");
+        let runtime = Path::new("/usr/share/icons");
+        let position = |path: &Path| roots.iter().position(|root| root == path).unwrap();
+        assert!(position(user) < position(system));
+        assert!(position(system) < position(runtime));
+        assert!(!icon_roots(false)
+            .iter()
+            .any(|root| root == user || root == system));
+    }
+
     #[test]
     fn tray_raster_has_all_orientations_and_theme_contrast() {
         for orientation in 0..4 {

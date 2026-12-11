@@ -242,6 +242,22 @@ pub fn config_dir() -> PathBuf {
         .join("shinpi")
 }
 
+pub fn in_flatpak() -> bool {
+    std::path::Path::new("/.flatpak-info").is_file()
+}
+
+pub fn desktop_config_dir() -> PathBuf {
+    let variable = if in_flatpak() {
+        "HOST_XDG_CONFIG_HOME"
+    } else {
+        "XDG_CONFIG_HOME"
+    };
+    std::env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home().join(".config"))
+}
+
 pub fn load() -> Config {
     let path = config_dir().join("config.json");
     let mut config: Config = match fs::read(&path) {

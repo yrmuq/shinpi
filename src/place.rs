@@ -64,6 +64,7 @@ pub async fn install() -> Result<(), InstallError> {
     {
         return Ok(());
     }
+    let flatpak = crate::config::in_flatpak();
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::config::home().join(".cache"));
@@ -76,26 +77,34 @@ pub async fn install() -> Result<(), InstallError> {
         )
     })?;
     let path = folder.join("placer.js");
-    let (ready, mut reloaded) = tokio::sync::mpsc::unbounded_channel();
-    conn.object_server()
-        .at("/shinpi/Placer", RuleReload(ready))
-        .await
-        .map_err(|error| {
+    let reload = if flatpak {
+        None
+    } else {
+        let (ready, reloaded) = tokio::sync::mpsc::unbounded_channel();
+        conn.object_server()
+            .at("/shinpi/Placer", RuleReload(ready))
+            .await
+            .map_err(|error| {
+                failure(
+                    "SHINPI-KWIN-CALLBACK",
+                    "Could not register the KWin reload callback: {}",
+                    error,
+                )
+            })?;
+        let destination = conn.unique_name().ok_or_else(|| {
             failure(
-                "SHINPI-KWIN-CALLBACK",
-                "Could not register the KWin reload callback: {}",
-                error,
+                "SHINPI-KWIN-ADDRESS",
+                "The session bus did not assign an address for KWin placement.",
+                "",
             )
         })?;
-    let destination = conn.unique_name().ok_or_else(|| {
-        failure(
-            "SHINPI-KWIN-ADDRESS",
-            "The session bus did not assign an address for KWin placement.",
-            "",
-        )
-    })?;
-    let destination = serde_json::to_string(destination.as_str()).unwrap();
-    let script = format!("const shinpiReadyBus = {destination};\n{SCRIPT}");
+        let destination = serde_json::to_string(destination.as_str()).unwrap();
+        Some((destination, reloaded))
+    };
+    let script = match &reload {
+        Some((destination, _)) => format!("const shinpiReadyBus = {destination};\n{SCRIPT}"),
+        None => SCRIPT.to_string(),
+    };
     fs::write(&path, script).map_err(|error| {
         failure(
             "SHINPI-KWIN-SCRIPT-WRITE",
@@ -135,13 +144,15 @@ pub async fn install() -> Result<(), InstallError> {
         .unwrap_or_default()
         .as_nanos();
     let name = format!("shinpiplace{}_{stamp}", std::process::id());
-    write_taskbar_rule().map_err(|error| {
-        failure(
-            "SHINPI-KWIN-RULES",
-            "Could not update the KWin taskbar rules: {}",
-            error,
-        )
-    })?;
+    if !flatpak {
+        write_taskbar_rule().map_err(|error| {
+            failure(
+                "SHINPI-KWIN-RULES",
+                "Could not update the KWin taskbar rules: {}",
+                error,
+            )
+        })?;
+    }
     let reply = conn
         .call_method(
             Some("org.kde.KWin"),
@@ -182,6 +193,10 @@ pub async fn install() -> Result<(), InstallError> {
         )
     })?;
     let _ = fs::write(name_path, name);
+    // KWin waits for the script to run before replying to the D-Bus call.
+    let Some((_, mut reloaded)) = reload else {
+        return Ok(());
+    };
     conn.call_method(
         Some("org.kde.KWin"),
         "/KWin",

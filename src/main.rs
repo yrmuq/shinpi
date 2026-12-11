@@ -198,6 +198,7 @@ thread_local! {
     static LOCK_WINDOW_SIZE: Cell<bool> = const { Cell::new(true) };
 }
 
+const FLATPAK_APP_ID: &str = "io.github.yrmuq.shinpi";
 const POPUP_CLASS: &str = "shinpi-popup-devices";
 const NOTICES_CLASS: &str = "shinpi-popup-notices";
 
@@ -215,6 +216,17 @@ fn window_attributes(
         "shinpi-devices" => POPUP_CLASS,
         "shinpi-notices" => NOTICES_CLASS,
         _ => "shinpi",
+    };
+    let flatpak_class;
+    let class = if config::in_flatpak() {
+        if popup {
+            flatpak_class = format!("{FLATPAK_APP_ID}.{class}");
+            flatpak_class.as_str()
+        } else {
+            FLATPAK_APP_ID
+        }
+    } else {
+        class
     };
     let attributes = WindowAttributesExtX11::with_name(attributes, class, class);
     let attributes =
@@ -1233,7 +1245,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             .assume_sni_available(true)
             // Flatpak forbids owning ksni's PID-based well-known bus name.
-            .disable_dbus_name(std::path::Path::new("/.flatpak-info").exists())
+            .disable_dbus_name(config::in_flatpak())
             .spawn()
             .await
         })

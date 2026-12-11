@@ -1,5 +1,6 @@
 // Copyright (C) 2026 yrmuq, GPL-3.0-or-later.
 const GAP = 8;
+const APP_ID = "io.github.yrmuq.shinpi";
 const windows = new Map();
 let lastAnchor = null;
 
@@ -11,12 +12,18 @@ function classesOf(window) {
     return (textOf(window.resourceClass) + " " + textOf(window.resourceName)).split(/\s+/);
 }
 
+function hasPanelClass(window, className) {
+    return classesOf(window).some((name) => name === className || name === APP_ID + "." + className);
+}
+
 function isPopupClass(window) {
-    return classesOf(window).some((name) => ["shinpi-popup", "shinpi-popup-devices", "shinpi-popup-notices"].includes(name));
+    return ["shinpi-popup", "shinpi-popup-devices", "shinpi-popup-notices"]
+        .some((name) => hasPanelClass(window, name));
 }
 
 function isOurs(window) {
-    return !window.dialog && (classesOf(window).includes("shinpi") || isPopupClass(window));
+    return !window.dialog && (classesOf(window).some((name) => name === "shinpi" || name === APP_ID)
+        || isPopupClass(window));
 }
 
 function captionOf(window) {
@@ -24,11 +31,11 @@ function captionOf(window) {
 }
 
 function isPopup(window) {
-    return isOurs(window) && (classesOf(window).includes("shinpi-popup-devices") || captionOf(window) === "shinpi-devices");
+    return isOurs(window) && (hasPanelClass(window, "shinpi-popup-devices") || captionOf(window) === "shinpi-devices");
 }
 
 function isNotice(window) {
-    return isOurs(window) && (classesOf(window).includes("shinpi-popup-notices") || captionOf(window) === "shinpi-notices");
+    return isOurs(window) && (hasPanelClass(window, "shinpi-popup-notices") || captionOf(window) === "shinpi-notices");
 }
 
 function visibleNotices() {
