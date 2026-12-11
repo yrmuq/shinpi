@@ -181,7 +181,9 @@ case "$1" in
     api)
         case "$*" in
             *'--input -'*) cat > "$STUB_DIR/payload.json"; cat "$STUB_DIR/release.json" ;;
-            *'--method DELETE'*) ;;
+            *'--method DELETE'*)
+                jq --argjson id "${2##*/}" 'map(select(.id != $id))' "$STUB_DIR/assets.json" > "$STUB_DIR/remaining-assets.json"
+                mv "$STUB_DIR/remaining-assets.json" "$STUB_DIR/assets.json" ;;
             *'/actions/runs/'*'/jobs?'*) cat "$STUB_DIR/jobs.json" ;;
             *'/actions/workflows/dev.yml/runs?'*) cat "$STUB_DIR/runs.json" ;;
             *'/git/ref/heads/dev'*) cat "$STUB_DIR/ref.json" ;;
@@ -203,6 +205,11 @@ case "$1" in
         elif [ "$2" = upload ]; then
             shift 3
             while [ "$#" -gt 0 ] && [ "$1" != --repo ]; do
+                jq --arg name "$1" 'map(select(.name != $name))' "$STUB_DIR/assets.json" > "$STUB_DIR/remaining-assets.json"
+                mv "$STUB_DIR/remaining-assets.json" "$STUB_DIR/assets.json"
+                if jq -e --arg name "$1" 'any(.[]; (.name | ascii_downcase) == ($name | ascii_downcase))' "$STUB_DIR/assets.json" >/dev/null; then
+                    exit 1
+                fi
                 sha=$(sha256sum "$1" | cut -d ' ' -f1)
                 if [ -f "$STUB_DIR/bad-digest" ]; then sha=bad; fi
                 jq -n --arg name "$1" --arg digest "sha256:$sha" \
@@ -420,13 +427,17 @@ fn ordinary_build_removes_previous_optional_bundle() {
     );
     fixture.write(
         "assets.json",
-        r#"[{"name":"Shinpi-x86_64.flatpak","id":8},{"name":"Shinpi-x86_64.AppImage","id":9},{"name":"Shinpi-x86_64.AppImage.zsync","id":10}]"#,
+        r#"[{"name":"Shinpi-x86_64.flatpak","id":8},{"name":"Shinpi-x86_64.AppImage","id":9},{"name":"Shinpi-x86_64.AppImage.zsync","id":10},{"name":"shinpi-x86_64.AppImage","id":11}]"#,
     );
     fixture.run(&["draft"]);
     let log = fixture.read("gh.log");
     assert!(log.contains("releases/assets/8 --method DELETE"));
     assert!(!log.contains("releases/assets/9 --method DELETE"));
     assert!(log.contains("releases/assets/10 --method DELETE"));
+    assert!(
+        log.find("releases/assets/11 --method DELETE").unwrap()
+            < log.find("release upload dev").unwrap()
+    );
     assert!(!log
         .lines()
         .find(|line| line.starts_with("release upload"))

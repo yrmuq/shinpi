@@ -108,18 +108,10 @@ pub fn update(context: &Context) -> Result<()> {
     } else {
         context.api(&format!("repos/{repo}/releases"), "POST", Some(&payload))?
     };
-    let mut args = vec!["release", "upload", "dev"];
-    args.extend(assets.iter().copied());
-    args.extend(["--repo", &repo, "--clobber"]);
-    dist.run("gh", &args)?;
-    // Remove assets left by previous builds when they are absent from this one.
-    let previous = context.api(
-        &format!("repos/{repo}/releases/{}/assets", id(&release["id"])?),
-        "GET",
-        None,
-    )?;
-    let previous = previous.as_array().ok_or("Expected a release asset list")?;
-    for asset in previous {
+    let asset_list = format!("repos/{repo}/releases/{}/assets", id(&release["id"])?);
+    let previous = context.api(&asset_list, "GET", None)?;
+    // GitHub treats case-only filename changes as duplicates.
+    for asset in previous.as_array().ok_or("Expected a release asset list")? {
         let name = string(&asset["name"])?;
         if !assets.contains(&name) {
             context.api(
@@ -129,7 +121,16 @@ pub fn update(context: &Context) -> Result<()> {
             )?;
         }
     }
-    crate::checks::github_digests(previous, &checksums)?;
+    let mut args = vec!["release", "upload", "dev"];
+    args.extend(assets.iter().copied());
+    args.extend(["--repo", &repo, "--clobber"]);
+    dist.run("gh", &args)?;
+    let uploaded = context.api(&asset_list, "GET", None)?;
+    let uploaded = uploaded.as_array().ok_or("Expected a release asset list")?;
+    if uploaded.len() != assets.len() {
+        return Err("Unexpected assets on the dev draft".into());
+    }
+    crate::checks::github_digests(uploaded, &checksums)?;
     println!("{}", string(&release["html_url"])?);
     Ok(())
 }
