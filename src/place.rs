@@ -67,7 +67,14 @@ pub async fn install() -> Result<(), InstallError> {
     let flatpak = crate::config::in_flatpak();
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| crate::config::home().join(".cache"));
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| {
+            if flatpak {
+                crate::config::home().join(".var/app/io.github.yrmuq.shinpi/cache")
+            } else {
+                crate::config::home().join(".cache")
+            }
+        });
     let folder = cache.join("shinpi");
     fs::create_dir_all(&folder).map_err(|error| {
         failure(
@@ -77,41 +84,37 @@ pub async fn install() -> Result<(), InstallError> {
         )
     })?;
     let path = folder.join("placer.js");
-    let reload = if flatpak {
-        None
-    } else {
-        let (ready, reloaded) = tokio::sync::mpsc::unbounded_channel();
-        conn.object_server()
-            .at("/shinpi/Placer", RuleReload(ready))
-            .await
-            .map_err(|error| {
-                failure(
-                    "SHINPI-KWIN-CALLBACK",
-                    "Could not register the KWin reload callback: {}",
-                    error,
-                )
-            })?;
-        let destination = conn.unique_name().ok_or_else(|| {
+    let (ready, mut reloaded) = tokio::sync::mpsc::unbounded_channel();
+    conn.object_server()
+        .at("/shinpi/Placer", RuleReload(ready))
+        .await
+        .map_err(|error| {
             failure(
-                "SHINPI-KWIN-ADDRESS",
-                "The session bus did not assign an address for KWin placement.",
-                "",
+                "SHINPI-KWIN-CALLBACK",
+                "Could not register the KWin reload callback: {}",
+                error,
             )
         })?;
-        let destination = serde_json::to_string(destination.as_str()).unwrap();
-        Some((destination, reloaded))
-    };
-    let script = match &reload {
-        Some((destination, _)) => format!("const shinpiReadyBus = {destination};\n{SCRIPT}"),
-        None => SCRIPT.to_string(),
-    };
-    fs::write(&path, script).map_err(|error| {
+    let destination = conn.unique_name().ok_or_else(|| {
         failure(
-            "SHINPI-KWIN-SCRIPT-WRITE",
-            "Could not write the KWin placement script: {}",
-            error,
+            "SHINPI-KWIN-ADDRESS",
+            "The session bus did not assign an address for KWin placement.",
+            "",
         )
     })?;
+    let destination = serde_json::to_string(destination.as_str()).unwrap();
+    let script = format!("const shinpiReadyBus = {destination};\n{SCRIPT}");
+    let temporary = folder.join("placer.js.tmp");
+    fs::write(&temporary, script)
+        .and_then(|()| fs::rename(&temporary, &path))
+        .map_err(|error| {
+            let _ = fs::remove_file(&temporary);
+            failure(
+                "SHINPI-KWIN-SCRIPT-WRITE",
+                "Could not write the KWin placement script: {}",
+                error,
+            )
+        })?;
     let _ = conn
         .call_method(
             Some("org.kde.KWin"),
@@ -144,15 +147,13 @@ pub async fn install() -> Result<(), InstallError> {
         .unwrap_or_default()
         .as_nanos();
     let name = format!("shinpiplace{}_{stamp}", std::process::id());
-    if !flatpak {
-        write_taskbar_rule().map_err(|error| {
-            failure(
-                "SHINPI-KWIN-RULES",
-                "Could not update the KWin taskbar rules: {}",
-                error,
-            )
-        })?;
-    }
+    write_taskbar_rule().map_err(|error| {
+        failure(
+            "SHINPI-KWIN-RULES",
+            "Could not update the KWin taskbar rules: {}",
+            error,
+        )
+    })?;
     let reply = conn
         .call_method(
             Some("org.kde.KWin"),
@@ -176,6 +177,13 @@ pub async fn install() -> Result<(), InstallError> {
             error,
         )
     })?;
+    if id < 0 {
+        return Err(failure(
+            "SHINPI-KWIN-SCRIPT-REPLY",
+            "KWin did not return a valid placement script ID: {}",
+            id,
+        ));
+    }
     let object = format!("/Scripting/Script{id}");
     conn.call_method(
         Some("org.kde.KWin"),
@@ -194,9 +202,6 @@ pub async fn install() -> Result<(), InstallError> {
     })?;
     let _ = fs::write(name_path, name);
     // KWin waits for the script to run before replying to the D-Bus call.
-    let Some((_, mut reloaded)) = reload else {
-        return Ok(());
-    };
     conn.call_method(
         Some("org.kde.KWin"),
         "/KWin",
@@ -252,7 +257,7 @@ skippager=true
 skippagerrule=2
 skipswitcher=true
 skipswitcherrule=2
-wmclass=^shinpi-popup(-devices|-notices)?$
+wmclass=^(io[.]github[.]yrmuq[.]shinpi[.])?shinpi-popup(-devices|-notices)?$
 wmclassmatch=3
 wmclasscomplete=false
 noborder=true
@@ -261,10 +266,7 @@ noborderrule=2
 
 /// Rules must be ready before tray surfaces can be created, even on a warm start.
 fn write_taskbar_rule() -> io::Result<()> {
-    let path = crate::config::config_dir()
-        .parent()
-        .unwrap()
-        .join("kwinrulesrc");
+    let path = crate::config::desktop_config_dir().join("kwinrulesrc");
     update_taskbar_rule(&path)
 }
 
@@ -553,29 +555,35 @@ mod tests {
 
     #[test]
     fn kwin_rule_is_inserted_once() {
+        let expected_class =
+            "wmclass=^(io[.]github[.]yrmuq[.]shinpi[.])?shinpi-popup(-devices|-notices)?$\n";
         let first = merge_kwin_rules("[General]\nrules=1\ncount=1\n\n[1]\nwmclass=kate\n").unwrap();
         assert!(first.contains("rules=1,shinpi-tray\n"));
         assert!(first.contains("count=1\n"));
         assert!(first.contains("skiptaskbar=true\n"));
-        assert!(first.contains("wmclass=^shinpi-popup(-devices|-notices)?$\n"));
+        assert!(first.contains(expected_class));
         assert!(first.contains("wmclassmatch=3\n"));
         assert!(first.contains("noborder=true\n"));
         assert!(!first.contains("title="));
         assert!(merge_kwin_rules(&first).is_none());
         let stale = "[General]\nrules=shinpi-tray\ncount=1\n\n[shinpi-tray]\nwmclass=shinpi\nskiptaskbar=true\n";
         let updated = merge_kwin_rules(stale).unwrap();
-        assert!(updated.contains("wmclass=^shinpi-popup(-devices|-notices)?$\n"));
+        assert!(updated.contains(expected_class));
         assert!(!updated.contains("wmclass=shinpi\n"));
         assert!(merge_kwin_rules(&updated).is_none());
         let old = "[General]\nrules=shinpi-tray\ncount=1\n\n[shinpi-tray]\nDescription=shinpi tray popup\ntitle=shinpi-(devices|notices)\ntitlematch=3\nwmclass=shinpi\nwmclassmatch=1\n";
         let fixed = merge_kwin_rules(old).unwrap();
-        assert!(fixed.contains("wmclass=^shinpi-popup(-devices|-notices)?$\n"));
+        assert!(fixed.contains(expected_class));
         assert!(!fixed.contains("title="));
         assert!(merge_kwin_rules(&fixed).is_none());
         let previous = "[General]\nrules=shinpi-tray\ncount=1\n\n[shinpi-tray]\nwmclass=shinpi-popup\nwmclassmatch=1\n";
         let migrated = merge_kwin_rules(previous).unwrap();
-        assert!(migrated.contains("wmclass=^shinpi-popup(-devices|-notices)?$\n"));
+        assert!(migrated.contains(expected_class));
         assert!(merge_kwin_rules(&migrated).is_none());
+        let native_only = "[General]\nOrder=shinpi-tray\n\n[shinpi-tray]\nDescription=shinpi tray popup\nskiptaskbar=true\nskiptaskbarrule=2\nskippager=true\nskippagerrule=2\nskipswitcher=true\nskipswitcherrule=2\nwmclass=^shinpi-popup(-devices|-notices)?$\nwmclassmatch=3\nwmclasscomplete=false\nnoborder=true\nnoborderrule=2\n";
+        let flatpak_ready = merge_kwin_rules(native_only).unwrap();
+        assert!(flatpak_ready.contains(expected_class));
+        assert!(merge_kwin_rules(&flatpak_ready).is_none());
         let empty = merge_kwin_rules("").unwrap();
         assert!(empty.contains("[shinpi-tray]\n"));
         assert!(empty.contains("rules=shinpi-tray\n"));
