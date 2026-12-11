@@ -67,7 +67,14 @@ pub async fn install() -> Result<(), InstallError> {
     let flatpak = crate::config::in_flatpak();
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|| crate::config::home().join(".cache"));
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| {
+            if flatpak {
+                crate::config::home().join(".var/app/io.github.yrmuq.shinpi/cache")
+            } else {
+                crate::config::home().join(".cache")
+            }
+        });
     let folder = cache.join("shinpi");
     fs::create_dir_all(&folder).map_err(|error| {
         failure(
@@ -105,13 +112,17 @@ pub async fn install() -> Result<(), InstallError> {
         Some((destination, _)) => format!("const shinpiReadyBus = {destination};\n{SCRIPT}"),
         None => SCRIPT.to_string(),
     };
-    fs::write(&path, script).map_err(|error| {
-        failure(
-            "SHINPI-KWIN-SCRIPT-WRITE",
-            "Could not write the KWin placement script: {}",
-            error,
-        )
-    })?;
+    let temporary = folder.join("placer.js.tmp");
+    fs::write(&temporary, script)
+        .and_then(|()| fs::rename(&temporary, &path))
+        .map_err(|error| {
+            let _ = fs::remove_file(&temporary);
+            failure(
+                "SHINPI-KWIN-SCRIPT-WRITE",
+                "Could not write the KWin placement script: {}",
+                error,
+            )
+        })?;
     let _ = conn
         .call_method(
             Some("org.kde.KWin"),
@@ -176,6 +187,13 @@ pub async fn install() -> Result<(), InstallError> {
             error,
         )
     })?;
+    if id < 0 {
+        return Err(failure(
+            "SHINPI-KWIN-SCRIPT-REPLY",
+            "KWin did not return a valid placement script ID: {}",
+            id,
+        ));
+    }
     let object = format!("/Scripting/Script{id}");
     conn.call_method(
         Some("org.kde.KWin"),

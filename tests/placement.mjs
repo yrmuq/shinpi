@@ -82,6 +82,9 @@ test('KWin recognizes Flatpak panels before the caption and after app ID substit
     assert.equal(context.isNotice({ resourceClass: app, caption: 'shinpi-notices' }), true);
     assert.equal(context.isPopup({ resourceClass: app, caption: 'shinpi' }), false);
     assert.equal(context.isPopup({ resourceClass: app + '.other', caption: 'shinpi-devices' }), false);
+    assert.equal(context.isPopup({ desktopFileName: app, caption: 'shinpi-devices' }), true);
+    assert.equal(context.isPopup({ desktopFileName: app + '.desktop', caption: 'shinpi-devices <2>' }), true);
+    assert.equal(context.isNotice({ desktopFileName: app, caption: 'shinpi-notices' }), true);
 });
 
 test('a growing device list remains anchored to each panel edge', () => {

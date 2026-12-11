@@ -198,6 +198,20 @@ thread_local! {
     static LOCK_WINDOW_SIZE: Cell<bool> = const { Cell::new(true) };
 }
 
+struct PanelCreationGuard(&'static str);
+
+impl PanelCreationGuard {
+    fn enter(panel: &'static str) -> Self {
+        Self(CREATING_PANEL.replace(panel))
+    }
+}
+
+impl Drop for PanelCreationGuard {
+    fn drop(&mut self) {
+        CREATING_PANEL.set(self.0);
+    }
+}
+
 const FLATPAK_APP_ID: &str = "io.github.yrmuq.shinpi";
 const POPUP_CLASS: &str = "shinpi-popup-devices";
 const NOTICES_CLASS: &str = "shinpi-popup-notices";
@@ -256,12 +270,14 @@ fn ensure_popup(
     // Slint 1.18 discards native attributes on Wayland hide; recreate the panel adapter.
     shell.notices = None;
     shell.popup = None;
-    CREATING_PANEL.set("shinpi-devices");
-    let result = Popup::new();
-    if let Ok(popup) = &result {
-        let _ = popup.window();
-    }
-    CREATING_PANEL.set("");
+    let result = {
+        let _panel = PanelCreationGuard::enter("shinpi-devices");
+        let result = Popup::new();
+        if let Ok(popup) = &result {
+            let _ = popup.window();
+        }
+        result
+    };
     let popup = result
         .map_err(|e| {
             eprintln!(
@@ -350,12 +366,14 @@ fn ensure_notices(
     }
     shell.notices = None;
     let popup = shell.popup.as_ref()?;
-    CREATING_PANEL.set("shinpi-notices");
-    let result = Notices::new();
-    if let Ok(notices) = &result {
-        let _ = notices.window();
-    }
-    CREATING_PANEL.set("");
+    let result = {
+        let _panel = PanelCreationGuard::enter("shinpi-notices");
+        let result = Notices::new();
+        if let Ok(notices) = &result {
+            let _ = notices.window();
+        }
+        result
+    };
     let notices = result
         .map_err(|e| {
             eprintln!(
@@ -438,7 +456,13 @@ fn sync_notices(
     if !notices.window().is_visible() {
         notices.set_expanded(false);
         let _ = notices.get_slide();
-        let _ = notices.show();
+        {
+            let _panel = PanelCreationGuard::enter("shinpi-notices");
+            let _ = notices.show();
+        }
+        let _ = notices.window().with_winit_window(|w| {
+            w.set_title("shinpi-notices");
+        });
     }
     if !notices.get_expanded() {
         notices.set_expanded(true);
@@ -750,11 +774,6 @@ fn paint(shell: &Shell, state: &State) {
             // Slint applies DPI scaling; rounding before mapping changed the font on the next repaint.
             window.set_ui_font_size(font.size_px);
             window.set_ui_font_weight(font.weight);
-            let _ = window.window().with_winit_window(|native| {
-                if native.is_resizable() == cfg.lock_window_size {
-                    native.set_resizable(!cfg.lock_window_size);
-                }
-            });
             let breeze = window.global::<Breeze>();
             breeze.set_window(color(palette.window));
             breeze.set_button(color(palette.button));
@@ -788,6 +807,11 @@ fn paint(shell: &Shell, state: &State) {
     }
     if let Some(settings) = &shell.settings {
         window_style!(settings);
+        let _ = settings.window().with_winit_window(|native| {
+            if native.is_resizable() == cfg.lock_window_size {
+                native.set_resizable(!cfg.lock_window_size);
+            }
+        });
         settings.set_settings_width(cfg.settings_width as i32);
         settings.set_settings_height(cfg.settings_height as i32);
         settings.set_logo_size(cfg.logo_size as i32);
@@ -1063,7 +1087,11 @@ fn animate(popup: &Popup, state: &Rc<RefCell<State>>, timer: &Rc<slint::Timer>, 
     if open {
         state.borrow_mut().panel_focus = PanelFocus::default();
         popup.set_slide(popup.get_layout_height());
-        if let Err(e) = popup.show() {
+        let shown = {
+            let _panel = PanelCreationGuard::enter("shinpi-devices");
+            popup.show()
+        };
+        if let Err(e) = shown {
             eprintln!(
                 "shinpi: {}",
                 state.borrow().catalog.failure(

@@ -8,12 +8,27 @@ function textOf(value) {
     return value == null ? "" : String(value);
 }
 
+function normalizeClass(value) {
+    return textOf(value).trim().replace(/\.desktop$/i, "").toLowerCase();
+}
+
 function classesOf(window) {
-    return (textOf(window.resourceClass) + " " + textOf(window.resourceName)).split(/\s+/);
+    const names = [];
+    for (const value of [window.resourceClass, window.resourceName, window.desktopFileName]) {
+        for (const part of textOf(value).split(/\s+/)) {
+            const normalized = normalizeClass(part);
+            if (normalized.length > 0) {
+                names.push(normalized);
+            }
+        }
+    }
+    return names;
 }
 
 function hasPanelClass(window, className) {
-    return classesOf(window).some((name) => name === className || name === APP_ID + "." + className);
+    const target = normalizeClass(className);
+    const flatpakTarget = APP_ID + "." + target;
+    return classesOf(window).some((name) => name === target || name === flatpakTarget);
 }
 
 function isPopupClass(window) {
@@ -27,15 +42,22 @@ function isOurs(window) {
 }
 
 function captionOf(window) {
-    return textOf(window.captionNormal || window.caption);
+    return textOf(window.captionNormal || window.caption).trim();
+}
+
+function hasCaption(window, expected) {
+    const caption = captionOf(window);
+    return caption === expected || caption.startsWith(expected + " ");
 }
 
 function isPopup(window) {
-    return isOurs(window) && (hasPanelClass(window, "shinpi-popup-devices") || captionOf(window) === "shinpi-devices");
+    return hasPanelClass(window, "shinpi-popup-devices")
+        || (isOurs(window) && hasCaption(window, "shinpi-devices"));
 }
 
 function isNotice(window) {
-    return isOurs(window) && (hasPanelClass(window, "shinpi-popup-notices") || captionOf(window) === "shinpi-notices");
+    return hasPanelClass(window, "shinpi-popup-notices")
+        || (isOurs(window) && hasCaption(window, "shinpi-notices"));
 }
 
 function visibleNotices() {
@@ -90,7 +112,7 @@ function clamp(value, start, end) {
 
 function ratioOf(window) {
     const output = window && window.output;
-    const ratio = output && output.devicePixelRatio;
+    const ratio = output && (output.devicePixelRatio || output.scale);
     return ratio > 0 ? ratio : 1;
 }
 
@@ -131,14 +153,16 @@ function placement(size, area, anchor) {
 }
 
 function panelWindows() {
-    return workspace.windowList().filter((window) =>
-        window.dock && String(window.resourceClass) === "plasmashell" &&
-        window.frameGeometry.width > 0 && window.frameGeometry.height > 0
-    );
+    return workspace.windowList().filter((window) => {
+        if (!window.dock || !window.frameGeometry) { return false; }
+        if (window.frameGeometry.width <= 0 || window.frameGeometry.height <= 0) { return false; }
+        const names = classesOf(window);
+        return names.includes("plasmashell") || names.includes("org.kde.plasmashell");
+    });
 }
 
 function selectAnchor(window) {
-    const panels = panelWindows();
+    const panels = panelWindows().filter((panel) => panel.output && panel.output.geometry);
     const cursor = { x: workspace.cursorPos.x, y: workspace.cursorPos.y };
     const clicked = panels.find((panel) => contains(panel.frameGeometry, cursor));
     if (clicked) {
@@ -157,7 +181,7 @@ function selectAnchor(window) {
         }
     }
     lastAnchor = null;
-    const output = workspace.screenAt(cursor) || window.output;
+    const output = (workspace.screenAt && workspace.screenAt(cursor)) || window.output || workspace.activeScreen;
     const panel = panels.find((candidate) => candidate.output === output);
     if (!panel) {
         return null;
@@ -176,10 +200,18 @@ function place(entry) {
         return;
     }
     const frame = window.frameGeometry;
-    if (frame.width <= 0 || frame.height <= 0) {
+    if (!frame || frame.width <= 0 || frame.height <= 0) {
         return;
     }
-    const output = entry.anchor ? entry.anchor.panel.output : window.output;
+    if (!entry.anchor) {
+        entry.anchor = selectAnchor(window);
+    }
+    const output = (entry.anchor && entry.anchor.panel && entry.anchor.panel.output)
+        || window.output
+        || workspace.activeScreen;
+    if (!output) {
+        return;
+    }
     const area = workspace.clientArea(KWin.MaximizeArea, output, workspace.currentDesktop);
     const ratio = ratioOf(window);
     const target = placement(frame, area, entry.anchor);
@@ -215,10 +247,10 @@ function track(window) {
         // A tray click doesn't give the Wayland client an activation token.
         if (workspace.activeWindow !== window) { workspace.activeWindow = window; }
     };
-    const visibilityChanged = window.windowShown || window.hiddenChanged;
-    if (visibilityChanged) {
-        visibilityChanged.connect(onShow);
-    }
+    if (window.windowShown) { window.windowShown.connect(onShow); }
+    if (window.hiddenChanged) { window.hiddenChanged.connect(onShow); }
+    if (window.minimizedChanged) { window.minimizedChanged.connect(onShow); }
+    if (window.readyForPaintingChanged) { window.readyForPaintingChanged.connect(onShow); }
     window.frameGeometryChanged.connect(() => place(entry));
     window.closed.connect(() => windows.delete(window));
     onShow();
@@ -238,8 +270,9 @@ function trackNotice(window) {
         repositionNotices();
     };
     window.frameGeometryChanged.connect(update);
-    const visibilityChanged = window.windowShown || window.hiddenChanged;
-    if (visibilityChanged) { visibilityChanged.connect(update); }
+    if (window.windowShown) { window.windowShown.connect(update); }
+    if (window.hiddenChanged) { window.hiddenChanged.connect(update); }
+    if (window.readyForPaintingChanged) { window.readyForPaintingChanged.connect(update); }
     window.closed.connect(() => trackedNotices.delete(window));
     update();
 }
@@ -256,6 +289,7 @@ function arm(window) {
     if (window.captionChanged) { window.captionChanged.connect(identify); }
     if (window.captionNormalChanged) { window.captionNormalChanged.connect(identify); }
     if (window.windowClassChanged) { window.windowClassChanged.connect(identify); }
+    if (window.desktopFileNameChanged) { window.desktopFileNameChanged.connect(identify); }
 }
 workspace.windowAdded.connect(arm);
 workspace.windowList().forEach(arm);
