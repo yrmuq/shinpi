@@ -342,8 +342,11 @@ pub fn tray(
     dark: bool,
 ) -> Vec<ksni::Icon> {
     let svg = tray_svg(band, orientation, colored, dark);
-    let Ok(tree) = resvg::usvg::Tree::from_data(svg.as_bytes(), &resvg::usvg::Options::default())
-    else {
+    let Ok(tree) = resvg::usvg::Tree::from_data(
+        svg.as_bytes(),
+        &resvg::usvg::Options::default(),
+        &resvg::usvg::Resolvers::default(),
+    ) else {
         return vec![];
     };
     [22, 32, 48]
