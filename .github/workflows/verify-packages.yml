@@ -82,7 +82,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Plasma, Flatpak and Papirus on the test host
-        run: sh packaging/tests/install-ci-tools.sh dbus-daemon flatpak kwin-wayland plasma-workspace papirus-icon-theme strace
+        run: sh packaging/tests/install-ci-tools.sh dbus-daemon flatpak kwin-wayland plasma-desktop papirus-icon-theme strace
       - name: Install the published Flatpak
         env:
           GH_TOKEN: ${{ github.token }}

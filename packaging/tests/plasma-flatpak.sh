@@ -2,7 +2,7 @@
 set -eu
 
 app=io.github.yrmuq.shinpi
-probe=$(mktemp -d)
+probe=$(mktemp -d "$HOME/.shinpi-plasma-test.XXXXXX")
 kwin_pid=
 shell_pid=
 app_pid=
@@ -20,6 +20,7 @@ unset DISPLAY WAYLAND_SOCKET
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true
 export XDG_RUNTIME_DIR="$probe/run" XDG_CONFIG_HOME="$probe/config"
 export WAYLAND_DISPLAY=wayland-shinpi-plasma LIBGL_ALWAYS_SOFTWARE=1 QT_QUICK_BACKEND=software
+export QT_QPA_PLATFORM=wayland
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME"
 printf '[Icons]\nTheme=Papirus\n' > "$XDG_CONFIG_HOME/kdeglobals"
 
@@ -39,6 +40,7 @@ kwin_wayland --virtual --width 1280 --height 800 --no-lockscreen --socket "$WAYL
     > "$probe/kwin.log" 2>&1 &
 kwin_pid=$!
 wait_for 'KWin Wayland' test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+dbus-update-activation-environment XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_SESSION_TYPE XDG_CURRENT_DESKTOP QT_QPA_PLATFORM WAYLAND_DISPLAY
 kbuildsycoca6 --noincremental > "$probe/kbuildsycoca.log" 2>&1
 plasmashell --no-respawn > "$probe/plasma.log" 2>&1 &
 shell_pid=$!
