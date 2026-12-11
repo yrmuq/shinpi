@@ -1,8 +1,6 @@
 // Copyright (C) 2026 yrmuq
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::path::Path;
-
 pub fn resolved(choice: &str, system_dark: bool) -> &'static str {
     match choice {
         "light" => "light",
@@ -57,10 +55,7 @@ pub fn kde_is_dark(text: &str) -> Option<bool> {
 }
 
 pub fn system_dark() -> bool {
-    let path = crate::config::config_dir()
-        .parent()
-        .unwrap_or(Path::new("/"))
-        .join("kdeglobals");
+    let path = crate::config::desktop_config_dir().join("kdeglobals");
     if let Ok(text) = std::fs::read_to_string(&path) {
         if let Some(dark) = kde_is_dark(&text) {
             return dark;
@@ -160,10 +155,7 @@ fn qt_weight_to_css(weight: i32) -> i32 {
 
 pub fn system_font() -> UiFont {
     let paths = [
-        crate::config::config_dir()
-            .parent()
-            .unwrap_or(Path::new("/"))
-            .join("kdeglobals"),
+        crate::config::desktop_config_dir().join("kdeglobals"),
         crate::config::home().join(".config").join("kdeglobals"),
     ];
     for path in paths {
@@ -336,10 +328,7 @@ pub fn system_palette(choice: &str) -> UiPalette {
 
 fn read_kdeglobals() -> Option<String> {
     let paths = [
-        crate::config::config_dir()
-            .parent()
-            .unwrap_or(Path::new("/"))
-            .join("kdeglobals"),
+        crate::config::desktop_config_dir().join("kdeglobals"),
         crate::config::home().join(".config").join("kdeglobals"),
     ];
     paths
