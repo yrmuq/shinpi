@@ -26,6 +26,39 @@ impl Dispatch<wl_registry::WlRegistry, wayland_client::globals::GlobalListConten
     }
 }
 
+pub use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1 as Activation;
+wayland_client::delegate_noop!(Registry: ignore Activation);
+
+pub fn activation_protocol() -> Option<Activation> {
+    let connection = iced_exwlshell::get_wlconnection();
+    let (globals, queue) = registry_queue_init::<Registry>(&connection).ok()?;
+    globals.bind(&queue.handle(), 1..=1, ()).ok()
+}
+
+// Pass the tray's one-shot activation token to the mapped layer without grabbing the keyboard.
+pub fn activate(id: window::Id, protocol: Activation, token: std::sync::Arc<str>) -> Task<Message> {
+    use raw_window_handle::RawWindowHandle;
+    use wayland_client::{backend::ObjectId, protocol::wl_surface::WlSurface, Proxy};
+    window::run(id, move |window| {
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::Wayland(raw) = handle.as_raw() else {
+            return;
+        };
+        // SAFETY: window::run borrows the live layer surface and no handle escapes this callback.
+        let Ok(object) =
+            (unsafe { ObjectId::from_ptr(WlSurface::interface(), raw.surface.as_ptr().cast()) })
+        else {
+            return;
+        };
+        if let Ok(surface) = WlSurface::from_id(&iced_exwlshell::get_wlconnection(), object) {
+            protocol.activate(token.to_string(), &surface);
+        }
+    })
+    .discard()
+}
+
 pub fn backend() -> Backend {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("WAYLAND_SOCKET").is_none()
     {
@@ -154,8 +187,8 @@ impl Layout {
             },
             level: window::Level::AlwaysOnTop,
             platform_specific: window::settings::PlatformSpecific {
-                override_redirect: x11,
                 application_id: "shinpi-devices".into(),
+                ..Default::default()
             },
             ..Default::default()
         });

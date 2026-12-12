@@ -54,7 +54,7 @@ enum Number {
 #[to_exwlshell_message]
 #[derive(Debug, Clone)]
 enum Message {
-    Toggle(Option<(i32, i32)>),
+    Toggle(Option<(i32, i32)>, Option<String>),
     Pin,
     Refresh,
     Settings,
@@ -91,6 +91,7 @@ enum Message {
     Input(Number, String),
     CommitInput,
     CheckInput,
+    CheckBlur(Id, Instant),
     InputFocus(Number, bool),
     LayerStopped(String),
     Press(String),
@@ -166,6 +167,9 @@ fn now() -> u64 {
 }
 #[derive(Clone)]
 struct Panel {
+    font: iced::Font,
+    font_size: iced::Pixels,
+    activation: Option<Arc<str>>,
     panel: Option<Id>,
     layout: Option<Layout>,
     config: config::Config,
@@ -332,9 +336,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
         ..Default::default()
     };
+    let font = settings.default_font;
+    let font_size = settings.default_text_size;
     let layer = (backend == Backend::Layer).then(|| layer::start(settings.clone(), sender.clone()));
     if args.iter().any(|a| a == "--window") {
-        let _ = sender.send(Message::Toggle(None));
+        let _ = sender.send(Message::Toggle(None, None));
     }
     let handle = runtime.handle().clone();
     let commands = std::cell::RefCell::new(Some(commands));
@@ -354,6 +360,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             layer: layer.clone(),
             scan: Default::default(),
             ui: Panel {
+                font,
+                font_size,
+                activation: None,
                 panel: None,
                 layout: None,
                 pinned: false,

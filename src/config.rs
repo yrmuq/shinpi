@@ -435,6 +435,7 @@ mod tests {
         config.theme = "dark".into();
         config.language = "Russian".into();
         config.panel_width = 450;
+        config.panel_position = 8;
         config.notifications = false;
         config.low_threshold = 42;
         config.repeat_minutes = 120;
@@ -466,6 +467,7 @@ mod tests {
         assert!(restored.dev_tab);
         assert_eq!(restored.theme, "dark");
         assert_eq!(restored.panel_width, 450);
+        assert_eq!(restored.panel_position, 8);
         assert_eq!(
             (
                 restored.settings_width,
@@ -480,6 +482,7 @@ mod tests {
         assert!(!restored.dev_tab);
         assert!(restored.theme.is_empty() && restored.language.is_empty());
         assert_eq!(restored.panel_width, 300);
+        assert_eq!(restored.panel_position, 0);
         assert!(!restored.notifications);
         assert_eq!((restored.low_threshold, restored.repeat_minutes), (42, 120));
         assert_eq!(restored.devices[0].name, "My mouse");
@@ -529,6 +532,7 @@ mod tests {
         assert!(config.devices.is_empty());
         assert!(config.colored_icon);
         assert_eq!(config.panel_width, 300);
+        assert_eq!(config.panel_position, 0);
         assert_eq!(config.history_count, 3);
         assert!(!config.history_hidden && config.history_count > 0);
         assert!(config.history.is_empty());

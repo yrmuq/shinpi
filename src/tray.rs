@@ -28,7 +28,10 @@ impl ksni::Tray for Tray {
         }
     }
     fn activate(&mut self, x: i32, y: i32) {
-        let _ = self.sender.send(Message::Toggle(Some((x, y))));
+        let _ = self.sender.send(Message::Toggle(
+            Some((x, y)),
+            ksni::current_xdg_activation_token(),
+        ));
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         [

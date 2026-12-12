@@ -14,12 +14,6 @@ type El<'a> = Element<'a, Message>;
 fn color(c: Rgb) -> Color {
     Color::from_rgb8(c.r, c.g, c.b)
 }
-fn bold() -> Font {
-    Font {
-        weight: iced::font::Weight::Bold,
-        ..Font::DEFAULT
-    }
-}
 fn frame(bg: Rgb, line: Rgb) -> container::Style {
     container::Style {
         background: Some(color(bg).into()),
@@ -33,6 +27,39 @@ fn frame(bg: Rgb, line: Rgb) -> container::Style {
 }
 
 impl Panel {
+    fn bold(&self) -> Font {
+        Font {
+            weight: iced::font::Weight::Bold,
+            ..self.font
+        }
+    }
+
+    fn fit_name(&self, name: &str, width: f32) -> String {
+        use iced::advanced::text::{self, Paragraph};
+        type Label = <iced::Renderer as text::Renderer>::Paragraph;
+        let paragraph = Label::with_text(text::Text {
+            content: name,
+            bounds: Size::new(f32::INFINITY, f32::INFINITY),
+            size: self.font_size,
+            font: self.font,
+            align_x: Default::default(),
+            align_y: iced::alignment::Vertical::Top,
+            line_height: Default::default(),
+            shaping: Default::default(),
+            wrapping: text::Wrapping::None,
+        });
+        if paragraph.min_width() <= width {
+            return name.to_owned();
+        }
+        let end = paragraph
+            .hit_test(iced::Point::new(
+                (width - self.font_size.0 * 1.35).max(0.),
+                1.,
+            ))
+            .map_or(0, |hit| hit.cursor());
+        format!("{}…", name.get(..end).unwrap_or_default().trim_end())
+    }
+
     pub fn theme(&self, _: Id) -> Theme {
         let p = &self.palette;
         Theme::custom(
@@ -53,11 +80,20 @@ impl Panel {
     }
     pub fn reload_graphics(&mut self) {
         self.palette = theme::system_palette(&self.config.theme);
-        macro_rules! load { ($($name:literal),*)=>{$(
-            self.graphics.insert($name,icons::theme_icon($name).unwrap_or_else(||icons::ThemeIcon{
-                image:icons::Graphic::Vector(svg::Handle::from_memory(include_bytes!(concat!("../ui/icons/",$name,".svg")).as_slice())),tint:true
-            }));
-        )*};}
+        macro_rules! load {
+            ($($name:literal),*) => {
+                $(
+                    let icon = icons::theme_icon($name).unwrap_or_else(|| {
+                        let data = include_bytes!(concat!("../ui/icons/", $name, ".svg"));
+                        icons::ThemeIcon {
+                            image: icons::Graphic::Vector(svg::Handle::from_memory(data.as_slice())),
+                            tint: true,
+                        }
+                    });
+                    self.graphics.insert($name, icon);
+                )*
+            };
+        }
         load!(
             "configure",
             "window-pin",
@@ -91,7 +127,7 @@ impl Panel {
         self.catalog.tr(s)
     }
     fn heading(&self, s: &str) -> El<'static> {
-        text(self.tr(s)).font(bold()).into()
+        text(self.tr(s)).font(self.bold()).into()
     }
     fn button_style(&self, status: button::Status, selected: bool, flat: bool) -> button::Style {
         let p = &self.palette;
@@ -232,7 +268,10 @@ impl Panel {
             for chunk in cfg.devices.chunks(cols) {
                 let mut line = row![].spacing(6);
                 for d in chunk {
-                    line = line.push(self.device(d));
+                    line = line.push(self.device(
+                        d,
+                        (layout.width.saturating_sub(10) as f32 / cols as f32) - 6.,
+                    ));
                 }
                 for _ in chunk.len()..cols {
                     line = line.push(space().width(Fill));
@@ -262,28 +301,39 @@ impl Panel {
                     i + 2 + usize::from(cfg.devices.is_empty()) + j,
                     false,
                 );
+                let title = self.tr(if n.test {
+                    "shinpi notification test"
+                } else {
+                    "Low device battery"
+                });
+                let message = container(
+                    text(&n.message)
+                        .size(12)
+                        .line_height(iced::widget::text::LineHeight::Absolute(14.into())),
+                )
+                .max_height(28)
+                .width(Fill)
+                .clip(true);
                 let notice = column![
-                    row![
-                        self.heading(if n.test {
-                            "shinpi notification test"
-                        } else {
-                            "Low device battery"
-                        }),
-                        space().width(Fill),
-                        text(notices::ago(n.at, now(), &self.catalog))
-                            .size(12)
-                            .color(color(p.inactive))
-                    ]
-                    .align_y(Center),
-                    text(&n.message).size(13)
+                    text(title)
+                        .size(13)
+                        .font(self.bold())
+                        .wrapping(text::Wrapping::None),
+                    tooltip(message, text(&n.message), tooltip::Position::FollowCursor)
+                        .style(container::rounded_box),
+                    text(notices::ago(n.at, now(), &self.catalog))
+                        .size(12)
+                        .color(color(p.inactive))
                 ]
-                .spacing(4)
+                .spacing(1)
                 .width(Fill);
-                let card = container(row![notice, close].align_y(Center))
-                    .padding([4, 8])
-                    .center_y(71)
-                    .width(Fill)
-                    .style(|_| frame(p.button, p.frame));
+                let card = container(
+                    row![container(notice).width(Fill).clip(true), close].align_y(Center),
+                )
+                .padding([4, 8])
+                .center_y(71)
+                .width(Fill)
+                .style(|_| frame(p.window, p.frame));
                 notes = notes.push(
                     pin(card)
                         .x(n.progress() * layout.width as f32)
@@ -298,8 +348,8 @@ impl Panel {
             let block = container(scrollable(notes).height(Fill))
                 .height(h)
                 .width(Fill)
-                .padding(8)
-                .style(|_| frame(p.window, p.frame));
+                .padding([8, 0])
+                .style(|_| container::background(color(p.window)));
             let history = container(
                 pin(block)
                     .width(Fill)
@@ -330,10 +380,10 @@ impl Panel {
             .into()
     }
 
-    fn device(&self, d: &config::Selected) -> El<'_> {
+    fn device(&self, d: &config::Selected, width: f32) -> El<'_> {
         let p = &self.palette;
         let tiles = self.config.tiles;
-        let icon = self.icon(d.kind.icon(), if tiles { 28 } else { 22 }, p.text);
+        let icon = self.icon(d.kind.icon(), if tiles { 32 } else { 22 }, p.text);
         let ink = if d.reading.charging {
             Rgb {
                 r: 61,
@@ -348,18 +398,24 @@ impl Panel {
             value = value.push(self.icon("charging", 16, ink));
         }
         value = value.push(
-            text(self.catalog.reading(&d.reading))
-                .font(bold())
-                .color(color(ink)),
+            text(
+                d.reading
+                    .percentage()
+                    .map_or_else(|| self.catalog.reading(&d.reading), |n| format!("{n}%")),
+            )
+            .font(self.bold())
+            .color(color(ink)),
         );
-        let name = text(d.name.clone())
+        let name = text(self.fit_name(&d.name, width - if tiles { 12. } else { 116. }))
             .width(Fill)
             .wrapping(text::Wrapping::None);
+        let name = container(if tiles { name.center() } else { name })
+            .width(Fill)
+            .clip(true);
+        let name = tooltip(name, text(d.name.clone()), tooltip::Position::FollowCursor)
+            .style(container::rounded_box);
         let body: El = if tiles {
-            column![icon, name.center(), value]
-                .spacing(4)
-                .align_x(Center)
-                .into()
+            column![icon, name, value].spacing(4).align_x(Center).into()
         } else {
             row![icon, name, value].spacing(8).align_y(Center).into()
         };
@@ -367,7 +423,7 @@ impl Panel {
             .center_y(if tiles { 92 } else { 40 })
             .width(Fill)
             .clip(true)
-            .padding([4, 8])
+            .padding([4, if tiles { 6 } else { 8 }])
             .style(|_| frame(p.button, p.frame))
             .into()
     }
@@ -786,7 +842,7 @@ impl App {
         .height(self.ui.config.logo_size as f32);
         let branding = column![
             mouse_area(logo).on_press(M::LogoTapped),
-            text("shinpi").font(bold()).size(22),
+            text("shinpi").font(self.ui.bold()).size(22),
             text(self.ui.tr("Device battery levels in the KDE Plasma tray.")).center()
         ]
         .align_x(Center)

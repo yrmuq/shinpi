@@ -262,6 +262,9 @@ impl App {
                     }
                 }
                 self.scan = result;
+                if !changed {
+                    self.update_tray();
+                }
                 return changed;
             }
             Notified(id, at, message, result) => {
@@ -367,7 +370,10 @@ impl App {
                 }
                 return Task::none();
             }
-            Toggle(p) => return self.open_panel(p),
+            Toggle(p, token) => {
+                self.ui.activation = token.map(Arc::from);
+                return self.open_panel(p);
+            }
             Pin => {
                 self.ui.pinned = !self.ui.pinned;
                 return Task::none();
@@ -412,7 +418,17 @@ impl App {
                 }
                 return Task::none();
             }
+            CheckBlur(id, at) => {
+                if self.ui.panel == Some(id) && self.last_blur == Some(at) && !self.ui.pinned {
+                    self.dismiss();
+                }
+                return Task::none();
+            }
             Window(id, event) => match event {
+                Win::Focused if self.ui.panel == Some(id) => {
+                    self.last_blur = None;
+                    return Task::none();
+                }
                 Win::Unfocused if self.settings == Some(id) => return self.handle(CommitInput),
                 Win::Closed => {
                     if self.ui.panel == Some(id) {
@@ -424,6 +440,9 @@ impl App {
                         self.settings = None;
                         self.dialog = None;
                         self.drag = None;
+                        if self.ui.panel.is_none() {
+                            self.ui.graphics.clear();
+                        }
                         return self.handle(CommitInput);
                     }
                     if self.settings.is_none() && self.ui.panel.is_none() {
@@ -432,9 +451,13 @@ impl App {
                     return Task::none();
                 }
                 Win::Unfocused if self.ui.panel == Some(id) && !self.ui.pinned => {
-                    self.last_blur = Some(Instant::now());
-                    self.dismiss();
-                    return Task::none();
+                    // Seat changes can produce a leave/enter pair on the same surface.
+                    let at = Instant::now();
+                    self.last_blur = Some(at);
+                    return Task::perform(
+                        async { tokio::time::sleep(Duration::from_millis(75)).await },
+                        move |_| CheckBlur(id, at),
+                    );
                 }
                 Win::Resized(size) if self.settings == Some(id) => {
                     if self.ui.config.lock_window_size {

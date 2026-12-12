@@ -10,9 +10,21 @@ struct Renderer {
     current: Snapshot,
     sender: UnboundedSender<Message>,
     events: ShellReceiver,
+    activation: Option<shell::Activation>,
 }
 impl Renderer {
     fn update(&mut self, msg: Message) -> Task<Message> {
+        if let Message::Shell(ShellEvent::NewShell(info)) = &msg {
+            if let Some(panel) = self
+                .current
+                .as_ref()
+                .filter(|p| p.panel == Some(info.window))
+            {
+                if let (Some(protocol), Some(token)) = (&self.activation, &panel.activation) {
+                    return shell::activate(info.window, protocol.clone(), token.clone());
+                }
+            }
+        }
         let Message::Render(next) = msg else {
             let _ = self.sender.send(msg);
             return Task::none();
@@ -87,6 +99,7 @@ pub fn start(
                     current: None,
                     sender: sender.clone(),
                     events: events.clone(),
+                    activation: shell::activation_protocol(),
                 },
                 Task::run(changes, Message::Render),
             )
