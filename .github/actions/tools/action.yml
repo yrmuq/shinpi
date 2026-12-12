@@ -23,4 +23,4 @@ runs:
       shell: bash
       run: |
         cargo build --locked --package shinpi-tools --target-dir "$RUNNER_TEMP/shinpi-tools"
-        echo "SHINPI_TOOLS=$RUNNER_TEMP/shinpi-tools/debug/shinpi-tools" >> "$GITHUB_ENV"
+        echo "DIST_TOOLS=$RUNNER_TEMP/shinpi-tools/debug/shinpi-tools" >> "$GITHUB_ENV"
