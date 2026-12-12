@@ -33,19 +33,32 @@ impl Renderer {
         self.current = next;
         let old_id = old.as_ref().and_then(|p| p.panel);
         let id = self.current.as_ref().and_then(|p| p.panel);
-        let layout = self.current.as_ref().and_then(|p| p.layout);
+        let layout = self.current.as_ref().and_then(|p| p.surface());
         if old_id != id {
-            let mut work = vec![];
-            if let Some(id) = old_id {
-                work.push(window::close(id));
-            }
-            if let (Some(id), Some(layout)) = (id, layout) {
-                work.push(layout.open_layer(id));
-            }
-            return Task::batch(work);
+            return id
+                .zip(layout)
+                .map_or_else(Task::none, |(id, layout)| layout.open_layer(id));
         }
         if let (Some(id), Some(layout)) = (id, layout) {
-            if old.and_then(|p| p.layout) != Some(layout) {
+            let done = |p: &Arc<Panel>| {
+                p.motion
+                    .is_some_and(|m| m.kind == Transition::Close && m.height == 0)
+            };
+            if self.current.as_ref().is_some_and(done) {
+                if !old.as_ref().is_some_and(done) {
+                    return window::close(id);
+                }
+                return Task::none();
+            }
+            let previous = old.and_then(|p| p.surface());
+            if previous != Some(layout) {
+                if previous.is_some_and(|p| p.margin == layout.margin) {
+                    return Task::done(Message::LayoutChange {
+                        id,
+                        anchor: layout.anchor,
+                        size: layout.layer_size(),
+                    });
+                }
                 return layout.resize(Backend::Layer, id);
             }
         }

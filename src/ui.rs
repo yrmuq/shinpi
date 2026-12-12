@@ -74,7 +74,7 @@ impl Panel {
     }
     pub fn style(&self, _: &Theme) -> iced::theme::Style {
         iced::theme::Style {
-            background_color: Color::TRANSPARENT,
+            background_color: color(self.palette.window),
             text_color: color(self.palette.text),
         }
     }
@@ -285,10 +285,7 @@ impl Panel {
             .height(layout.devices as f32)
             .padding(8)
             .style(|_| frame(p.window, p.frame));
-        let top = layout
-            .anchor
-            .contains(iced_exwlshell::reexport::Anchor::Top);
-        let content: El = if layout.history > 0 {
+        let history: El = if layout.history > 0 {
             let mut notes = column![].spacing(1);
             for (j, n) in cfg.history.iter().rev().enumerate() {
                 let close = self.tool(
@@ -341,43 +338,15 @@ impl Panel {
                         .width(Fill),
                 );
             }
-            let progress = self
-                .history_start
-                .map_or(1., |t| (t.elapsed().as_secs_f32() / 0.18).min(1.));
-            let h = layout.history as f32;
-            let block = container(scrollable(notes).height(Fill))
-                .height(h)
+            container(scrollable(notes).height(Fill))
+                .height(Fill)
                 .width(Fill)
                 .padding([8, 0])
-                .style(|_| container::background(color(p.window)));
-            let history = container(
-                pin(block)
-                    .width(Fill)
-                    .height(h)
-                    .y((1. - progress) * h * if top { -1. } else { 1. }),
-            )
-            .clip(true);
-            if top {
-                column![devices, history].into()
-            } else {
-                column![history, devices].into()
-            }
+                .into()
         } else {
-            devices.into()
+            space().into()
         };
-        let progress = self.closing.map_or_else(
-            || {
-                self.opened.map_or(0., |t| {
-                    (1. - t.elapsed().as_secs_f32() / 0.17).max(0.).powi(3)
-                })
-            },
-            |t| (t.elapsed().as_secs_f32() / 0.125).min(1.).powi(2),
-        );
-        pin(content)
-            .width(Fill)
-            .height(Fill)
-            .y(progress * if top { -16. } else { 16. })
-            .into()
+        viewport::Viewport::view(self, layout, devices.into(), history)
     }
 
     fn device(&self, d: &config::Selected, width: f32) -> El<'_> {
@@ -826,8 +795,11 @@ impl App {
     }
 
     fn link(label: String, url: String) -> El<'static> {
-        button(text(label))
-            .style(button::text)
+        button(text(label).wrapping(text::Wrapping::WordOrGlyph))
+            .style(|theme: &Theme, s| button::Style {
+                text_color: theme.extended_palette().primary.strong.color,
+                ..button::text(theme, s)
+            })
             .padding(0)
             .on_press(M::OpenLink(url))
             .into()
@@ -835,21 +807,29 @@ impl App {
     fn about(&self) -> El<'_> {
         use updates::Status::*;
         let repo = "https://github.com/yrmuq/shinpi";
+        let cfg = &self.ui.config;
+        let padding = if cfg.settings_width < 540 { 12. } else { 23. };
+        let width = cfg.settings_width as f32 - 24. - 2. * padding;
+        let narrow = width < 470.;
         let logo = svg(svg::Handle::from_memory(
             include_bytes!("../assets/icon.svg").as_slice(),
         ))
-        .width(self.ui.config.logo_size as f32)
-        .height(self.ui.config.logo_size as f32);
+        .width(cfg.logo_size as f32)
+        .height(cfg.logo_size as f32);
         let branding = column![
             mouse_area(logo).on_press(M::LogoTapped),
-            text("shinpi").font(self.ui.bold()).size(22),
-            text(self.ui.tr("Device battery levels in the KDE Plasma tray.")).center()
+            text("shinpi").font(self.ui.bold()).size(16)
         ]
         .align_x(Center)
-        .spacing(6)
+        .spacing(8)
         .width(Fill);
-        let info = column![
-            Self::link(self.ui.tr("Repository"), repo.into()),
+        let mut info = column![
+            row![
+                text(format!("{}:", self.ui.tr("Repository"))),
+                Self::link("github".into(), repo.into())
+            ]
+            .spacing(6)
+            .align_y(Center),
             row![
                 text(self.ui.tr("License:")),
                 Self::link(
@@ -857,65 +837,91 @@ impl App {
                     format!("{repo}/blob/main/LICENSE")
                 )
             ]
-            .spacing(5)
+            .spacing(6)
+            .align_y(Center)
         ]
-        .spacing(10);
-        let mut body = column![
-            row![branding, container(info).center_x(Fill)].align_y(Center),
-            self.ui.heading("Updates"),
-            row![
-                text(format!(
-                    "{}: {}",
-                    self.ui.tr("Version"),
-                    env!("CARGO_PKG_VERSION")
-                ))
-                .width(Fill),
-                self.ui.action(
-                    "Check for updates",
-                    (!matches!(self.update, Checking)).then_some(M::CheckUpdate)
-                )
-            ]
-            .align_y(Center),
-            text(match &self.update {
-                Idle => String::new(),
-                Checking => self.ui.tr("Checking for updates…"),
-                Current => self.ui.tr("You are using the latest version."),
-                Available(v) => self.ui.catalog.trf("Version {} is available.", &[v]),
-                Failed(e) => e.message(&self.ui.catalog),
-            })
-        ]
-        .spacing(12)
-        .padding([4, 8]);
+        .spacing(8)
+        .width(Fill);
+        let version = text(format!(
+            "{}: {}",
+            self.ui.tr("Version"),
+            env!("CARGO_PKG_VERSION")
+        ));
+        if !cfg.auto_check_updates || matches!(self.update, Failed(_)) {
+            let check = button(text(self.ui.tr("Check for updates")).center())
+                .padding([5, 8])
+                .style(|_, s| self.ui.button_style(s, false, false))
+                .on_press_maybe((!matches!(self.update, Checking)).then_some(M::CheckUpdate));
+            if width >= 680. || narrow && width >= 340. {
+                info = info.push(row![version, check].spacing(6).align_y(Center));
+            } else {
+                info = info.push(version).push(check);
+            }
+        } else {
+            info = info.push(version);
+        }
+        let status = match &self.update {
+            Idle => None,
+            Checking => Some(text(self.ui.tr("Checking for updates…"))),
+            Current => Some(
+                text(self.ui.tr("You are using the latest version."))
+                    .color(Color::from_rgb8(39, 174, 96)),
+            ),
+            Available(v) => Some(text(self.ui.catalog.trf("Version {} is available.", &[v]))),
+            Failed(e) => Some(text(e.message(&self.ui.catalog))),
+        };
+        if let Some(status) = status {
+            info = info.push(status);
+        }
         if matches!(self.update, Available(_)) {
-            body = body.push(self.ui.action(
+            info = info.push(self.ui.action(
                 "Open release",
                 Some(M::OpenLink(format!("{repo}/releases/latest"))),
             ));
         }
-        body = body.push(self.ui.heading("Thanks to"));
+        let header: El = if narrow {
+            column![branding, info].spacing(16).into()
+        } else {
+            row![branding, info].spacing(20).align_y(Center).into()
+        };
         let line = |a: El<'static>, b: El<'static>, c: El<'static>| {
             row![
-                container(a).width(Length::FillPortion(3)),
-                container(b).width(Length::FillPortion(5)),
-                container(c).width(Length::FillPortion(8))
+                container(a).width((width * 0.30).min(106.)),
+                container(b).width((width * 0.30).min(154.)),
+                container(c).width(Fill)
             ]
-            .spacing(6)
+            .spacing(8)
+            .align_y(Center)
         };
-        body = body
-            .push(line(
-                self.ui.heading("Component"),
-                self.ui.heading("Upstream"),
-                self.ui.heading("Integration Details"),
-            ))
-            .push(iced::widget::rule::horizontal(1));
+        let label = |s: &str| text(self.ui.tr(s)).wrapping(text::Wrapping::WordOrGlyph);
+        let heading = |s: &str| label(s).font(self.ui.bold()).into();
+        let mut table = column![
+            line(
+                heading("Component"),
+                heading("Upstream"),
+                heading("Integration Details")
+            ),
+            iced::widget::rule::horizontal(1)
+        ]
+        .spacing(5)
+        .width(Fill);
         for part in about::parts() {
-            body = body.push(line(
-                text(part.name).into(),
-                Self::link(part.upstream, part.url),
-                text(self.ui.tr(&part.detail)).into(),
-            ));
+            table = table
+                .push(line(
+                    text(part.name).wrapping(text::Wrapping::WordOrGlyph).into(),
+                    Self::link(part.upstream, part.url),
+                    label(&part.detail).into(),
+                ))
+                .push(iced::widget::rule::horizontal(1));
         }
-        scrollable(body).height(Fill).into()
+        scrollable(
+            column![header, table]
+                .spacing(self.ui.font_size.0 * 2. + 16.)
+                .padding([23., padding])
+                .width(Fill),
+        )
+        .height(Fill)
+        .into()
     }
     fn dev(&self) -> El<'_> {
         let c = &self.ui.config;

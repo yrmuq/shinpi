@@ -142,6 +142,7 @@ pub struct Layout {
     pub width: u32,
     pub devices: u32,
     pub history: u32,
+    height: u32,
     pub anchor: Anchor,
     pub margin: Margin,
     pub output: Option<u32>,
@@ -150,7 +151,17 @@ pub struct Layout {
 
 impl Layout {
     pub fn height(self) -> u32 {
-        self.devices + self.history
+        self.height
+    }
+    pub fn top(self) -> bool {
+        self.anchor.contains(Anchor::Top)
+    }
+    pub fn cropped(mut self, height: u32) -> Self {
+        if !self.top() {
+            self.point.y += self.height as f32 - height as f32;
+        }
+        self.height = height;
+        self
     }
     pub fn size(self) -> Size {
         Size::new(self.width as f32, self.height() as f32)
@@ -238,22 +249,34 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
         rows * 46
     };
     let devices = (52 + content.clamp(88, 420) as u32).min((h - 24).max(1) as u32);
-    let history = if cfg.history_hidden || cfg.history.is_empty() {
+    let mut history = if cfg.history.is_empty() {
         0
     } else {
         (16 + cfg.history.len() as u32 * 72)
             .min(360)
             .min((h - 24 - devices as i32).max(0) as u32)
     };
-    let height = devices + history;
+    // Reserve room on the inward side of a side-mounted panel without moving its header.
+    let side = matches!(cfg.panel_position, 4 | 5);
+    let mut inset = 8;
+    if side {
+        inset = ((h - devices as i32) / 2).max(8);
+    } else if let Some((m, (cx, cy))) = hit.filter(|_| cfg.panel_position == 0) {
+        let (px, py) = (cx - m.origin.0, cy - m.origin.1);
+        if px.min(w - px) < py.min(h - py) {
+            inset = (py.min(h - py) - devices as i32 / 2).max(8);
+        }
+    }
+    history = history.min((h - inset - devices as i32 - 8).max(0) as u32);
+    let height = devices + if cfg.history_hidden { 0 } else { history };
     let right = (w - width as i32 - 8).max(8);
     let bottom = (h - height as i32 - 8).max(8);
     let mut anchor = match cfg.panel_position {
         1 => Anchor::Top | Anchor::Left,
         2 => Anchor::Top,
         3 => Anchor::Top | Anchor::Right,
-        4 => Anchor::Left,
-        5 => Anchor::Right,
+        4 => Anchor::Bottom | Anchor::Left,
+        5 => Anchor::Bottom | Anchor::Right,
         6 => Anchor::Bottom | Anchor::Left,
         7 => Anchor::Bottom,
         _ => Anchor::Bottom | Anchor::Right,
@@ -278,6 +301,10 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
     } else {
         (bottom + 8) / 2
     };
+    if side {
+        margin.bottom = inset;
+        y = h - height as i32 - inset;
+    }
     if let Some((m, (cx, cy))) = hit.filter(|_| cfg.panel_position == 0) {
         let (px, py) = (cx - m.origin.0, cy - m.origin.1);
         if px.min(w - px) < py.min(h - py) {
@@ -285,7 +312,7 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
             let top = py < h / 2;
             anchor = (if top { Anchor::Top } else { Anchor::Bottom })
                 | if left { Anchor::Left } else { Anchor::Right };
-            let offset = if top { 0 } else { history as i32 };
+            let offset = if top { 0 } else { (height - devices) as i32 };
             y = (py - devices as i32 / 2 - offset).clamp(8, bottom);
             if top {
                 margin.top = y;
@@ -313,6 +340,7 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
         width,
         devices,
         history,
+        height,
         anchor,
         margin,
         output: hit.map(|(m, _)| m.id),
@@ -354,6 +382,29 @@ mod tests {
             let panel = layout(&Config::default(), &[screen], click);
             assert_eq!(panel.anchor, Anchor::Bottom | Anchor::Right);
             assert_eq!(panel.output, None);
+        }
+    }
+
+    #[test]
+    fn history_and_opening_keep_the_device_panel_anchored() {
+        let screen = Screen {
+            id: 1,
+            origin: (0, 0),
+            size: (1280, 800),
+        };
+        let mut cfg = Config::default();
+        cfg.record_notice("test".into(), 0, true);
+        for position in 0..=8 {
+            cfg.panel_position = position;
+            for click in [(1200, 775), (200, 21), (1, 350), (1279, 510)] {
+                cfg.history_hidden = true;
+                let short = layout(&cfg, &[screen], Some(click));
+                cfg.history_hidden = false;
+                let full = layout(&cfg, &[screen], Some(click));
+                assert_eq!(full.cropped(short.height()).point, short.point);
+                assert_eq!(full.cropped(1).point, short.cropped(1).point);
+                assert_eq!(full.margin, short.margin);
+            }
         }
     }
 

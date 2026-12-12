@@ -80,11 +80,14 @@ activate() {
     dbus --dest "$service" --object-path "$object" --method org.kde.StatusNotifierItem.Activate 1150 775
 }
 rendered() {
-    grep -Eq 'wl_surface[^.]*\.attach\(wl_buffer' "$probe/$1"
+    # Require the panel to grow from the opening strip to a usable height.
+    grep -Eq 'zwlr_layer_surface_v1.*\.set_size\([0-9]+, 1\)' "$probe/$1" &&
+        grep -Eq 'zwlr_layer_surface_v1.*\.set_size\([0-9]+, [1-9][0-9]{2,}\)' "$probe/$1" &&
+        grep -Eq 'wl_surface[^.]*\.attach\(wl_buffer' "$probe/$1"
 }
 activate
 wait_for 'layer-shell popup' grep -Eq 'zwlr_layer_shell_v1.*get_layer_surface.*shinpi-devices' "$probe/app.log"
-wait_for 'first frame' rendered app.log
+wait_for 'expanded panel' rendered app.log
 sleep 0.5
 activate
 wait_for 'tray panel close' grep -Eq 'zwlr_layer_surface_v1.*\.destroy\(' "$probe/app.log"

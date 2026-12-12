@@ -1,0 +1,302 @@
+// Lay out both cards at full size and reveal only the area configured by the compositor.
+use crate::{Layout as PanelLayout, Message, Panel, Transition};
+use iced::{
+    advanced::{
+        layout, mouse, overlay, renderer,
+        widget::{tree, Tree},
+        Clipboard, Layout, Renderer as _, Shell, Widget,
+    },
+    window, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector,
+};
+
+pub struct Viewport<'a> {
+    children: [Element<'a, Message>; 2],
+    geometry: PanelLayout,
+    requested: f32,
+    slide: bool,
+    animate: Option<window::Id>,
+}
+
+#[derive(Default)]
+struct Pointer {
+    sample: Option<(Point, f32)>,
+    sizes: Vec<f32>,
+}
+
+impl Pointer {
+    // Wayland may deliver motion from an intermediate resize with the next button press.
+    fn resized(&mut self, height: f32) {
+        if !self.sizes.contains(&height) {
+            self.sizes.push(height);
+        }
+    }
+
+    fn observe(&mut self, cursor: mouse::Cursor, height: f32) {
+        if let mouse::Cursor::Available(p) = cursor {
+            self.resized(height);
+            if self.sample.is_none_or(|(last, h)| {
+                let at = h + (p.y - last.y);
+                last.x != p.x || !self.sizes.contains(&at) || (at == height && h != height)
+            }) {
+                self.sizes.clear();
+                self.sizes.push(height);
+                self.sample = Some((p, height));
+            }
+        }
+    }
+
+    fn local(&self, cursor: mouse::Cursor, height: f32, top: bool) -> mouse::Cursor {
+        match (cursor, self.sample) {
+            (mouse::Cursor::Available(_), Some((last, h))) if !top => {
+                mouse::Cursor::Available(Point::new(last.x, last.y + height - h))
+            }
+            _ => cursor,
+        }
+    }
+}
+
+impl<'a> Viewport<'a> {
+    pub fn view(
+        panel: &Panel,
+        geometry: PanelLayout,
+        devices: Element<'a, Message>,
+        history: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        Element::new(Self {
+            children: [devices, history],
+            geometry,
+            requested: panel.motion.map_or(geometry.height(), |m| m.height.max(1)) as f32,
+            slide: panel.motion.is_some_and(|m| m.kind != Transition::History),
+            animate: panel
+                .panel
+                .filter(|_| panel.motion.is_some_and(|m| m.height > 0)),
+        })
+    }
+
+    fn offsets(&self, h: f32) -> [f32; 2] {
+        let d = self.geometry.devices as f32;
+        let n = self.geometry.history as f32;
+        if self.slide {
+            let full = self.geometry.height() as f32;
+            if self.geometry.top() {
+                [h - full, h - full + d]
+            } else {
+                [full - d, full - d - n]
+            }
+        } else if self.geometry.top() {
+            [0., h - n]
+        } else {
+            [h - d, 0.]
+        }
+    }
+    fn clips(&self, layout: Layout<'_>) -> [Rectangle; 2] {
+        let bounds = layout.bounds();
+        let devices = layout.children().next().unwrap().bounds();
+        let mut history = bounds;
+        if self.geometry.top() {
+            history.y = devices.y + devices.height;
+            history.height = (bounds.height - history.y).max(0.);
+        } else {
+            history.height = devices.y.max(0.);
+        }
+        [devices, history]
+    }
+    fn cursor(&self, tree: &Tree, layout: Layout<'_>, cursor: mouse::Cursor) -> mouse::Cursor {
+        tree.state.downcast_ref::<Pointer>().local(
+            cursor,
+            layout.bounds().height,
+            self.geometry.top(),
+        )
+    }
+}
+
+impl Widget<Message, Theme, Renderer> for Viewport<'_> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Pointer>()
+    }
+    fn state(&self) -> tree::State {
+        tree::State::new(Pointer::default())
+    }
+    fn children(&self) -> Vec<Tree> {
+        self.children.iter().map(Tree::new).collect()
+    }
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(&self.children)
+    }
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        let size = limits.max();
+        tree.state.downcast_mut::<Pointer>().resized(self.requested);
+        let offsets = self.offsets(size.height);
+        let heights = [self.geometry.devices, self.geometry.history];
+        let nodes = self
+            .children
+            .iter_mut()
+            .enumerate()
+            .map(|(i, child)| {
+                let dims = Size::new(size.width, heights[i] as f32);
+                child
+                    .as_widget_mut()
+                    .layout(
+                        &mut tree.children[i],
+                        renderer,
+                        &layout::Limits::new(dims, dims),
+                    )
+                    .move_to(Point::new(0., offsets[i]))
+            })
+            .collect();
+        layout::Node::with_children(size, nodes)
+    }
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let pointer = tree.state.downcast_mut::<Pointer>();
+        if matches!(
+            event,
+            Event::Mouse(mouse::Event::CursorLeft | mouse::Event::CursorEntered)
+        ) {
+            *pointer = Pointer::default();
+        }
+        pointer.observe(cursor, layout.bounds().height);
+        if matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
+            if let Some(id) = self.animate {
+                shell.publish(Message::Frame(id));
+                shell.request_redraw();
+            }
+        }
+        let cursor = self.cursor(tree, layout, cursor);
+        let clips = self.clips(layout);
+        for (i, node) in layout.children().enumerate() {
+            if let Some(clip) = clips[i].intersection(viewport) {
+                let pointer = if cursor.is_over(clip) {
+                    cursor
+                } else {
+                    mouse::Cursor::Unavailable
+                };
+                self.children[i].as_widget_mut().update(
+                    &mut tree.children[i],
+                    event,
+                    node,
+                    pointer,
+                    renderer,
+                    clipboard,
+                    shell,
+                    &clip,
+                );
+            }
+        }
+    }
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let cursor = self.cursor(tree, layout, cursor);
+        let clips = self.clips(layout);
+        for (i, node) in layout.children().enumerate() {
+            if let Some(clip) = clips[i].intersection(viewport) {
+                renderer.with_layer(clip, |renderer| {
+                    self.children[i].as_widget().draw(
+                        &tree.children[i],
+                        renderer,
+                        theme,
+                        style,
+                        node,
+                        cursor,
+                        &clip,
+                    )
+                });
+            }
+        }
+    }
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        let cursor = self.cursor(tree, layout, cursor);
+        let clips = self.clips(layout);
+        for (i, node) in layout.children().enumerate() {
+            if cursor.is_over(clips[i]) {
+                return self.children[i].as_widget().mouse_interaction(
+                    &tree.children[i],
+                    node,
+                    cursor,
+                    viewport,
+                    renderer,
+                );
+            }
+        }
+        mouse::Interaction::None
+    }
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        if self.animate.is_some() {
+            return None;
+        }
+        overlay::from_children(
+            &mut self.children,
+            tree,
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stationary_pointer_tracks_the_header_in_both_directions() {
+        for (before, after) in [(144., 232.), (232., 144.), (232., 207.)] {
+            let mut pointer = Pointer::default();
+            let at = |h: f32| mouse::Cursor::Available(Point::new(150., h - 120.));
+            pointer.observe(at(before), before);
+            let intermediate = (before + after) / 2.;
+            pointer.resized(intermediate);
+            pointer.observe(at(before), after);
+            assert_eq!(pointer.local(at(before), after, false), at(after));
+            assert_eq!(pointer.local(at(before), after, true), at(before));
+            pointer.observe(at(intermediate), after);
+            assert_eq!(pointer.local(at(intermediate), after, false), at(after));
+            pointer.observe(at(after), after);
+            assert_eq!(pointer.local(at(after), after, false), at(after));
+            pointer.observe(at(intermediate), after);
+            assert_eq!(
+                pointer.local(at(intermediate), after, false),
+                at(intermediate)
+            );
+        }
+    }
+}

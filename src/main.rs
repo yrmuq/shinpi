@@ -6,15 +6,16 @@ mod hid;
 mod i18n;
 mod icons;
 mod layer;
+mod motion;
 mod notices;
 mod notify;
 mod shell;
-use std::sync::Arc;
 mod system;
 mod theme;
 mod tray;
 mod ui;
 mod updates;
+mod viewport;
 
 use iced::{
     window::{self, Id},
@@ -25,11 +26,13 @@ use iced_exwlshell::{
     shell::ShellEvent,
     to_exwlshell_message,
 };
+use motion::{Kind as Transition, Motion};
 use shell::{Backend, Layout, Screen};
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
     os::fd::AsRawFd,
+    sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
@@ -103,6 +106,7 @@ enum Message {
     Render(Option<Arc<Panel>>),
     Shell(ShellEvent),
     Event(Event),
+    Frame(Id),
     Tick,
     ThemePoll,
 }
@@ -177,10 +181,19 @@ struct Panel {
     pinned: bool,
     palette: theme::UiPalette,
     graphics: HashMap<&'static str, icons::ThemeIcon>,
-    opened: Option<Instant>,
-    closing: Option<Instant>,
-    history_start: Option<Instant>,
+    motion: Option<Motion>,
     keyboard_index: Option<usize>,
+}
+impl Panel {
+    fn surface(&self) -> Option<Layout> {
+        self.layout.map(|l| match self.motion {
+            Some(m) => l.cropped(m.height.max(1)),
+            None => l,
+        })
+    }
+    fn closing(&self) -> bool {
+        self.motion.is_some_and(|m| m.kind == Transition::Close)
+    }
 }
 impl std::fmt::Debug for Panel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -370,9 +383,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 catalog: Arc::new(i18n::Catalog::load(&cfg.language)),
                 palette: theme::system_palette(&cfg.theme),
                 graphics: HashMap::new(),
-                opened: None,
-                closing: None,
-                history_start: None,
+                motion: None,
                 keyboard_index: None,
             },
             tray: tray.clone(),

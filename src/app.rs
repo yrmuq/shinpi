@@ -22,11 +22,7 @@ impl App {
             iced::time::every(Duration::from_secs(2)).map(|_| ThemePoll),
         ];
 
-        if self.ui.closing.is_some()
-            || self.ui.opened.is_some()
-            || self.ui.history_start.is_some()
-            || self.ui.config.history.iter().any(notices::Note::closing)
-        {
+        if self.ui.config.history.iter().any(notices::Note::closing) {
             list.push(iced::time::every(Duration::from_millis(16)).map(|_| Tick));
         }
         Subscription::batch(list)
@@ -39,8 +35,8 @@ impl App {
         }
     }
     fn dismiss(&mut self) {
-        if self.ui.panel.is_some() {
-            self.ui.closing.get_or_insert_with(Instant::now);
+        if let Some(surface) = self.ui.surface().filter(|_| !self.ui.closing()) {
+            self.ui.motion = Some(Motion::new(Transition::Close, surface.height(), 0));
         }
     }
 
@@ -53,7 +49,7 @@ impl App {
         }
         self.last_toggle = Some(Instant::now());
         if self.ui.panel.is_some() {
-            if self.ui.closing.is_none() {
+            if !self.ui.closing() {
                 self.dismiss();
             }
             return Task::none();
@@ -75,11 +71,11 @@ impl App {
         let (id, task) = if self.layer.is_some() {
             (Id::unique(), Task::none())
         } else {
-            layout.open(self.backend)
+            layout.cropped(1).open(self.backend)
         };
         self.ui.panel = Some(id);
         self.ui.layout = Some(layout);
-        self.ui.opened = Some(Instant::now());
+        self.ui.motion = Some(Motion::new(Transition::Open, 1, layout.height()));
         task
     }
 
@@ -127,13 +123,50 @@ impl App {
     }
 
     fn relayout(&mut self) -> Task<Message> {
-        if let Some(id) = self.ui.panel {
+        if let Some(id) = self.ui.panel.filter(|_| !self.ui.closing()) {
             let next = shell::layout(&self.ui.config, &self.screens, self.click);
             if self.ui.layout != Some(next) {
-                self.ui.layout = Some(next);
-                if self.layer.is_none() {
-                    return next.resize(self.backend, id);
+                let before = self.ui.surface();
+                let previous = self.ui.layout.replace(next);
+                if let Some(old) = before {
+                    if previous.is_some_and(|p| p.height() != next.height()) {
+                        let kind = if old.height() < next.devices {
+                            Transition::Open
+                        } else {
+                            Transition::History
+                        };
+                        self.ui.motion = Some(Motion::new(kind, old.height(), next.height()));
+                    }
                 }
+                if self.layer.is_none() {
+                    return self.ui.surface().unwrap().resize(self.backend, id);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn frame(&mut self, id: Id) -> Task<Message> {
+        if self.ui.panel != Some(id) {
+            return Task::none();
+        }
+        let Some(motion) = &mut self.ui.motion else {
+            return Task::none();
+        };
+        let before = motion.height;
+        if motion.advance(Instant::now()) {
+            if motion.kind == Transition::Close {
+                // Retain the last view and palette until the compositor confirms destruction.
+                if self.layer.is_none() {
+                    return window::close(id);
+                }
+                return Task::none();
+            }
+            self.ui.motion = None;
+        }
+        if self.layer.is_none() {
+            if let Some(surface) = self.ui.surface().filter(|s| s.height() != before) {
+                return surface.resize(self.backend, id);
             }
         }
         Task::none()
@@ -365,7 +398,7 @@ impl App {
                 self.backend = Backend::Wayland;
                 if self.ui.panel.take().is_some() {
                     self.last_toggle = None;
-                    self.ui.closing = None;
+                    self.ui.motion = None;
                     return self.open_panel(self.click);
                 }
                 return Task::none();
@@ -433,7 +466,7 @@ impl App {
                 Win::Closed => {
                     if self.ui.panel == Some(id) {
                         self.ui.panel = None;
-                        self.ui.closing = None;
+                        self.ui.motion = None;
                         self.ui.layout = None;
                     }
                     if self.settings == Some(id) {
@@ -486,43 +519,12 @@ impl App {
                 }
                 return Task::none();
             }
+            Frame(id) => return self.frame(id),
             Tick => {
-                if self
-                    .ui
-                    .opened
-                    .is_some_and(|t| t.elapsed().as_millis() >= 170)
-                {
-                    self.ui.opened = None;
-                }
-                if self
-                    .ui
-                    .history_start
-                    .is_some_and(|t| t.elapsed().as_millis() >= 180)
-                {
-                    self.ui.history_start = None;
-                }
-                let mut tasks = vec![];
-                if self
-                    .ui
-                    .closing
-                    .is_some_and(|t| t.elapsed().as_millis() >= 125)
-                {
-                    self.ui.closing = None;
-                    self.ui.opened = None;
-                    self.ui.layout = None;
-                    if let Some(id) = self.ui.panel.take() {
-                        if self.settings.is_none() {
-                            self.ui.graphics.clear();
-                        }
-                        if self.layer.is_none() {
-                            tasks.push(window::close(id));
-                        }
-                    }
-                }
                 if notices::remove_dismissed(&mut self.ui.config.history, Instant::now()) {
-                    tasks.push(self.commit());
+                    return self.commit();
                 }
-                return Task::batch(tasks);
+                return Task::none();
             }
             Event(event) => {
                 if !self.background(event) {
@@ -732,9 +734,6 @@ impl App {
             }
             ToggleHistory => {
                 self.ui.config.history_hidden = !self.ui.config.history_hidden;
-                if !self.ui.config.history_hidden {
-                    self.ui.history_start = Some(Instant::now());
-                }
             }
             DismissNotice(id) => {
                 notices::dismiss(&mut self.ui.config.history, id, Instant::now());
