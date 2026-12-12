@@ -267,6 +267,7 @@ pub struct Layout {
     pub width: u32,
     pub devices: u32,
     pub history: u32,
+    layer_height: u32,
     height: u32,
     pub anchor: Anchor,
     pub margin: Margin,
@@ -292,14 +293,11 @@ impl Layout {
         self.height = height;
         self
     }
-    pub fn size(self) -> Size {
-        Size::new(self.width as f32, self.height() as f32)
-    }
     pub fn window_size(self) -> Size {
         Size::new(self.logical(self.width), self.logical(self.height))
     }
     pub fn layer_size(self) -> LayerSize {
-        LayerSize::px(self.width, self.height())
+        LayerSize::px(self.width, self.layer_height)
     }
     pub fn open_layer(self, id: window::Id) -> Task<Message> {
         let settings = NewLayerShellSettings {
@@ -354,8 +352,7 @@ impl Layout {
                 window::resize(id, self.window_size()),
                 window::move_to(id, self.point),
             ]),
-            // A regular Wayland window can keep its old buffer after a client resize.
-            Backend::Wayland => Task::none(),
+            Backend::Wayland => window::resize(id, self.window_size()),
         }
     }
 }
@@ -395,13 +392,6 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
         count * (40 + GAP)
     };
     let devices = scaled(HEADER + content.clamp(88, 420)).min((h - 24).max(1) as u32);
-    let mut history = if cfg.history.is_empty() {
-        0
-    } else {
-        let cards = cfg.history.len() as u32;
-        scaled((cards * CARD + (cards - 1) * GAP + PADDING).min(360))
-            .min((h - 24 - devices as i32).max(0) as u32)
-    };
     // Reserve room on the inward side of a side-mounted panel without moving its header.
     let side = matches!(cfg.panel_position, 4 | 5);
     let mut inset = 8;
@@ -413,7 +403,16 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
             inset = (py.min(h - py) - devices as i32 / 2).max(8);
         }
     }
-    history = history.min((h - inset - devices as i32 - 8).max(0) as u32);
+    let room = (h - (inset + 8).max(24) - devices as i32).max(0) as u32;
+    let history_height = |cards: u32| {
+        if cards == 0 {
+            return 0;
+        }
+        scaled((cards * CARD + (cards - 1) * GAP + PADDING).min(360)).min(room)
+    };
+    let history = history_height(cfg.history.len() as u32);
+    // Keep a single buffer size while the history changes. Only visible rows accept input.
+    let layer_height = devices + history_height(cfg.history_count);
     let height = devices + if cfg.history_hidden { 0 } else { history };
     let right = (w - width as i32 - 8).max(8);
     let bottom = (h - height as i32).max(8);
@@ -487,6 +486,7 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
         width,
         devices,
         history,
+        layer_height,
         height,
         anchor,
         margin,
@@ -498,6 +498,29 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn layer_capacity_is_independent_of_visible_notifications() {
+        let mut cfg = Config::default();
+        for position in 0..=8 {
+            cfg.panel_position = position;
+            cfg.history.clear();
+            let empty = layout(&cfg, &[], None);
+            assert_eq!(empty.layer_size(), LayerSize::px(300, 373));
+            for i in 1..=4 {
+                cfg.record_notice(i.to_string(), i, true);
+                for hidden in [false, true] {
+                    cfg.history_hidden = hidden;
+                    let current = layout(&cfg, &[], None);
+                    assert_eq!(current.layer_size(), empty.layer_size());
+                    assert_eq!(current.margin, empty.margin);
+                    assert_eq!(current.height() == empty.height(), hidden);
+                }
+            }
+        }
+        cfg.set_history_count(0);
+        assert_eq!(layout(&cfg, &[], None).layer_height, 140);
+    }
+
     #[test]
     fn square_grid_reserves_empty_columns_and_grows_upward() {
         use crate::device::{Device, Kind};

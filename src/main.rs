@@ -214,6 +214,7 @@ struct App {
     backend: Backend,
     ui: Panel,
     settings: Option<Id>,
+    languages: Vec<(String, String)>,
     layer: Option<tokio::sync::watch::Sender<Option<Arc<Panel>>>>,
     click: Option<(i32, i32)>,
     screens: Vec<Screen>,
@@ -385,6 +386,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let app = App {
             backend,
             settings: None,
+            languages: Vec::new(),
             click: None,
             screens: vec![],
             layer: layer.clone(),

@@ -44,3 +44,12 @@ panic = "abort"
 [patch.crates-io]
 # Preserve tiny-skia's premultiplied alpha on Wayland, including after a resize.
 softbuffer = { path = "third_party/softbuffer" }
+# Handle synchronous Wayland resize results in the iced window state.
+iced_winit = { path = "third_party/iced_winit" }
+
+# Prioritize frame time in the CPU rasterizer while keeping the app optimized for size.
+[profile.release.package.tiny-skia]
+opt-level = 3
+
+[profile.release.package.iced_tiny_skia]
+opt-level = 3

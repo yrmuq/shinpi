@@ -12,11 +12,10 @@ use iced::{
 pub struct Viewport<'a> {
     children: [Element<'a, Message>; 2],
     geometry: PanelLayout,
-    fixed: bool,
+    backend: Backend,
     requested: f32,
-    slide: bool,
+    transition: Option<Transition>,
     animate: Option<window::Id>,
-    redraw_frame: bool,
 }
 
 #[derive(Default)]
@@ -71,29 +70,51 @@ fn fixed_heights(height: f32, geometry: PanelLayout, requested: f32) -> (f32, f3
 impl<'a> Viewport<'a> {
     pub fn view(
         panel: &Panel,
-        geometry: PanelLayout,
+        surface: PanelLayout,
         backend: Backend,
         devices: Element<'a, Message>,
         history: Element<'a, Message>,
     ) -> Element<'a, Message> {
+        let geometry = panel.layout.unwrap_or(surface);
+        let visible = if backend == Backend::Layer {
+            surface.height()
+        } else {
+            panel.motion.map_or(geometry.height(), |m| m.height.max(1))
+        };
         Element::new(Self {
             children: [devices, history],
             geometry,
-            fixed: backend == Backend::Wayland,
-            requested: geometry
-                .logical(panel.motion.map_or(geometry.height(), |m| m.height.max(1))),
-            slide: panel.motion.is_some_and(|m| m.kind != Transition::History),
-            redraw_frame: backend != Backend::X11,
+            backend,
+            requested: geometry.logical(visible),
+            transition: panel.motion.map(|m| m.kind),
             animate: panel
                 .panel
                 .filter(|_| panel.motion.is_some_and(|m| m.height > 0)),
         })
     }
 
+    fn visible(&self, mut bounds: Rectangle) -> Rectangle {
+        if self.backend == Backend::Layer {
+            let height = self.requested.min(bounds.height);
+            if !self.geometry.top() {
+                bounds.y += bounds.height - height;
+            }
+            bounds.height = height;
+        }
+        bounds
+    }
+
     fn offsets(&self, h: f32) -> [f32; 2] {
         let d = self.geometry.logical(self.geometry.devices);
         let n = self.geometry.logical(self.geometry.history);
-        if self.slide {
+        if self.transition == Some(Transition::Notice) {
+            // Clip the incoming row at the outer edge, leaving existing rows in place.
+            if self.geometry.top() {
+                [0., d]
+            } else {
+                [h - d, h - d - n]
+            }
+        } else if matches!(self.transition, Some(Transition::Open | Transition::Close)) {
             let full = self.geometry.logical(self.geometry.height());
             if self.geometry.top() {
                 [h - full, h - full + d]
@@ -107,22 +128,22 @@ impl<'a> Viewport<'a> {
         }
     }
     fn clips(&self, layout: Layout<'_>) -> [Rectangle; 2] {
-        let bounds = layout.bounds();
+        let bounds = self.visible(layout.bounds());
         let devices = layout.children().next().unwrap().bounds();
         let mut history = bounds;
-        if self.fixed || self.geometry.top() {
+        if self.backend == Backend::Wayland || self.geometry.top() {
             history.y = devices.y + devices.height;
-            history.height = (bounds.height - history.y).max(0.);
+            history.height = (bounds.y + bounds.height - history.y).max(0.);
         } else {
-            history.height = devices.y.max(0.);
+            history.height = (devices.y - bounds.y).max(0.);
         }
-        [devices, history]
+        [devices.intersection(&bounds).unwrap_or_default(), history]
     }
     fn cursor(&self, tree: &Tree, layout: Layout<'_>, cursor: mouse::Cursor) -> mouse::Cursor {
         tree.state.downcast_ref::<Pointer>().local(
             cursor,
             layout.bounds().height,
-            self.fixed || self.geometry.top(),
+            self.backend != Backend::X11 || self.geometry.top(),
         )
     }
 }
@@ -151,12 +172,13 @@ impl Widget<Message, Theme, Renderer> for Viewport<'_> {
     ) -> layout::Node {
         let size = limits.max();
         tree.state.downcast_mut::<Pointer>().resized(self.requested);
-        let (offsets, heights) = if self.fixed {
+        let visible = self.visible(Rectangle::with_size(size));
+        let (offsets, heights) = if self.backend == Backend::Wayland {
             let (devices, history) = fixed_heights(size.height, self.geometry, self.requested);
             ([0., size.height - history], [devices, history])
         } else {
             (
-                self.offsets(size.height),
+                self.offsets(visible.height),
                 [
                     self.geometry.logical(self.geometry.devices),
                     self.geometry.logical(self.geometry.history),
@@ -176,10 +198,29 @@ impl Widget<Message, Theme, Renderer> for Viewport<'_> {
                         renderer,
                         &layout::Limits::new(dims, dims),
                     )
-                    .move_to(Point::new(0., offsets[i]))
+                    .move_to(Point::new(0., visible.y + offsets[i]))
             })
             .collect();
         layout::Node::with_children(size, nodes)
+    }
+    fn operate(
+        &mut self,
+        _: &mut Tree,
+        layout: Layout<'_>,
+        _: &Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        use iced_exwlshell::{InputRegionActions, IntoRegionAction};
+        if self.backend == Backend::Layer {
+            let visible = self.visible(layout.bounds());
+            let mut input = visible * self.geometry.scale;
+            input.y = input.y.round();
+            input.width = input.width.round();
+            input.height = input.height.round();
+            if let Ok(region) = input.to_add() {
+                operation.custom(None, visible, &mut InputRegionActions(vec![region]));
+            }
+        }
     }
     fn update(
         &mut self,
@@ -200,7 +241,9 @@ impl Widget<Message, Theme, Renderer> for Viewport<'_> {
             *pointer = Pointer::default();
         }
         pointer.observe(cursor, layout.bounds().height);
-        if self.redraw_frame && matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
+        if self.backend != Backend::X11
+            && matches!(event, Event::Window(window::Event::RedrawRequested(_)))
+        {
             if let Some(id) = self.animate {
                 shell.publish(Message::Frame(id));
             }

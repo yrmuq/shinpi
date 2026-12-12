@@ -109,6 +109,13 @@ impl App {
         if let Some(id) = self.settings {
             return Task::batch([dismiss, window::minimize(id, false), window::gain_focus(id)]);
         }
+        self.languages = i18n::languages()
+            .into_iter()
+            .map(|name| {
+                let label = i18n::language_label(&name);
+                (name, label)
+            })
+            .collect();
         let (w, h) = (
             self.ui.config.settings_width,
             self.ui.config.settings_height,
@@ -132,15 +139,20 @@ impl App {
         let Some(id) = self.settings else {
             return Task::none();
         };
+        let cfg = &self.ui.config;
+        let size = Size::new(cfg.settings_width as f32, cfg.settings_height as f32);
+        let locked = cfg.lock_window_size;
+        let minimum = if locked { size } else { Size::new(360., 240.) };
+        let maximum = if locked {
+            size
+        } else {
+            Size::new(2200., 1800.)
+        };
         Task::batch([
-            window::set_resizable(id, !self.ui.config.lock_window_size),
-            window::resize(
-                id,
-                Size::new(
-                    self.ui.config.settings_width as f32,
-                    self.ui.config.settings_height as f32,
-                ),
-            ),
+            window::set_resizable(id, !locked),
+            window::set_min_size(id, Some(minimum)),
+            window::set_max_size(id, Some(maximum)),
+            window::resize(id, size),
         ])
     }
 
@@ -151,22 +163,21 @@ impl App {
             if self.ui.layout != Some(next) || stop {
                 let before = self.ui.surface();
                 let previous = self.ui.layout.replace(next);
-                if previous.is_some_and(|p| p.width != next.width || p.scale != next.scale) {
+                if self.backend == Backend::Wayland
+                    || !self.ui.config.tray_animations
+                    || previous.is_some_and(|p| {
+                        p.width != next.width
+                            || p.scale != next.scale
+                            || (self.layer.is_some() && p.history > next.history)
+                    })
+                {
                     self.ui.motion = None;
-                    if self.backend == Backend::Wayland {
-                        return window::resize(id, next.window_size());
-                    }
-                } else if !self.ui.config.tray_animations {
-                    // A bottom layer must finish presenting the click before changing its origin.
-                    self.ui.motion = before
-                        .filter(|old| {
-                            self.layer.is_some() && !next.top() && old.height() != next.height()
-                        })
-                        .map(|old| Motion::new(Transition::History, old.height(), next.height()));
                 } else if let (Some(old), Some(previous)) = (before, previous) {
                     if previous.height() != next.height() {
                         let kind = if old.height() < next.devices {
                             Transition::Open
+                        } else if self.layer.is_some() && next.history > previous.history {
+                            Transition::Notice
                         } else {
                             Transition::History
                         };
@@ -415,10 +426,22 @@ impl App {
     }
 
     pub fn update(&mut self, msg: Message) -> Task<Message> {
+        // Settings-only input must not rebuild a pinned layer.
+        let settings_only = match &msg {
+            CheckInput
+            | Input(_, _)
+            | Tab(_)
+            | Hover(_)
+            | Press(_)
+            | Change(Number::SettingsHeight | Number::SettingsWidth | Number::Logo, _) => true,
+            Release => self.drag.is_none(),
+            Window(id, Win::Resized(_) | Win::Moved(_)) => Some(*id) == self.settings,
+            _ => false,
+        };
         let was_open = self.ui.panel.is_some();
         let task = self.handle(msg);
         if let Some(layer) = &self.layer {
-            if was_open || self.ui.panel.is_some() {
+            if !settings_only && (was_open || self.ui.panel.is_some()) {
                 layer.send_replace(self.ui.panel.map(|_| Arc::new(self.ui.clone())));
             }
         }
@@ -513,6 +536,7 @@ impl App {
                     }
                     if self.settings == Some(id) {
                         self.settings = None;
+                        self.languages.clear();
                         self.dialog = None;
                         self.drag = None;
                         if self.ui.panel.is_none() {
@@ -542,13 +566,14 @@ impl App {
                     if self.ui.config.lock_window_size {
                         return Task::none();
                     }
-                    if !self
+                    if self
                         .ui
                         .config
                         .record_window_size(size.width.round() as u32, size.height.round() as u32)
                     {
-                        return Task::none();
+                        return self.save_and_relayout();
                     }
+                    return Task::none();
                 }
                 _ => return Task::none(),
             },
@@ -568,7 +593,7 @@ impl App {
             Frame(id) => return self.frame(id),
             Tick => {
                 if notices::remove_dismissed(&mut self.ui.config.history, Instant::now()) {
-                    return self.commit();
+                    return self.save_and_relayout();
                 }
                 return Task::none();
             }
@@ -661,7 +686,7 @@ impl App {
             Language(i) => {
                 self.ui.config.language = i
                     .checked_sub(1)
-                    .and_then(|i| i18n::languages().get(i).cloned())
+                    .and_then(|i| self.languages.get(i).map(|(name, _)| name.clone()))
                     .unwrap_or_default();
                 self.ui.catalog = Arc::new(i18n::Catalog::load(&self.ui.config.language));
             }
@@ -683,9 +708,10 @@ impl App {
                 return Task::none();
             }
             TestNotification => {
-                if !self.test_notice() {
-                    return Task::none();
+                if self.test_notice() {
+                    return self.save_and_relayout();
                 }
+                return Task::none();
             }
             AutoCheckUpdates(v) => self.ui.config.auto_check_updates = v,
             OpenLink(url) => {

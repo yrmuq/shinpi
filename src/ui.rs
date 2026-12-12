@@ -11,6 +11,16 @@ use theme::Rgb;
 use Message as M;
 type El<'a> = Element<'a, Message>;
 
+fn scroll<'a>(content: impl Into<El<'a>>) -> scrollable::Scrollable<'a, Message> {
+    // The invisible margins preserve the original ten-pixel grab area.
+    let width = 10. / 3.;
+    let rail = scrollable::Scrollbar::new()
+        .width(width)
+        .scroller_width(width)
+        .margin(width);
+    scrollable(content).direction(scrollable::Direction::Vertical(rail))
+}
+
 fn color(c: Rgb) -> Color {
     Color::from_rgb8(c.r, c.g, c.b)
 }
@@ -66,10 +76,14 @@ impl Panel {
             .map_or(1., |l| l.scale)
     }
 
-    pub fn theme(&self, _: Id) -> Theme {
+    pub fn theme(&self, id: Id) -> Theme {
         let p = &self.palette;
         Theme::custom(
-            "Breeze",
+            if self.panel == Some(id) {
+                "Breeze tray"
+            } else {
+                "Breeze"
+            },
             iced::theme::Palette {
                 background: color(p.window),
                 text: color(p.text),
@@ -78,9 +92,14 @@ impl Panel {
             },
         )
     }
-    pub fn style(&self, _: &Theme) -> iced::theme::Style {
+    pub fn style(&self, theme: &Theme) -> iced::theme::Style {
+        use iced::theme::Base;
         iced::theme::Style {
-            background_color: Color::TRANSPARENT,
+            background_color: if theme.name() == "Breeze tray" {
+                Color::TRANSPARENT
+            } else {
+                color(self.palette.window)
+            },
             text_color: color(self.palette.text),
         }
     }
@@ -284,7 +303,7 @@ impl Panel {
                 }
                 rows = rows.push(line);
             }
-            scrollable(rows).height(Fill).into()
+            scroll(rows).height(Fill).into()
         };
         let devices = container(column![header, list].spacing(4))
             .width(Fill)
@@ -344,7 +363,7 @@ impl Panel {
                         .width(Fill),
                 );
             }
-            container(scrollable(notes).height(Fill))
+            container(scroll(notes).height(Fill))
                 .height(Fill)
                 .width(Fill)
                 .padding(if fixed || layout.top() {
@@ -421,11 +440,7 @@ impl Panel {
 impl App {
     pub fn view(&self, id: Id) -> El<'_> {
         if self.settings == Some(id) {
-            container(self.settings_view())
-                .width(Fill)
-                .height(Fill)
-                .style(|_| container::background(color(self.ui.palette.window)))
-                .into()
+            self.settings_view()
         } else if let Some(layout) = self.ui.layout.filter(|_| self.ui.panel == Some(id)) {
             self.ui.panel_view(layout, self.backend)
         } else {
@@ -551,11 +566,11 @@ impl App {
     fn general(&self) -> El<'_> {
         let c = &self.ui.config;
         let mut languages = vec![self.ui.tr("System language")];
-        let available = i18n::languages();
-        languages.extend(available.iter().map(|s| i18n::language_label(s)));
-        let index = available
+        languages.extend(self.languages.iter().map(|(_, label)| label.clone()));
+        let index = self
+            .languages
             .iter()
-            .position(|s| s == &c.language)
+            .position(|(name, _)| name == &c.language)
             .map_or(0, |i| i + 1);
         let dark = self.ui.palette.window.r < 128;
         let preview = icons::tray_svg(c.minimum(), c.tray_orientation, c.colored_icon, dark);
@@ -624,9 +639,9 @@ impl App {
             self.number("Threshold, ≤ %", Number::Threshold, c.low_threshold.into()),
             self.number("Repeat every, min", Number::Repeat, c.repeat_minutes)
         ]
-        .spacing(9)
+        .spacing(8)
         .padding([2, 10]);
-        scrollable(form).height(Fill).into()
+        scroll(form).height(Fill).into()
     }
 
     fn selected(&self) -> El<'_> {
@@ -683,7 +698,7 @@ impl App {
             rows = rows.push(mouse_area(item).on_enter(M::Hover(i)));
         }
         column![
-            scrollable(rows).height(Fill),
+            scroll(rows).height(Fill),
             row![
                 self.ui.action("Diagnostics", Some(M::Diagnostics)),
                 self.ui.action("Add", Some(M::Add))
@@ -763,7 +778,7 @@ impl App {
                     text(self.ui.tr(
                         "Each source is listed separately. Choose the one that works for you."
                     )),
-                    scrollable(rows).height(Fill),
+                    scroll(rows).height(Fill),
                     row![
                         self.ui
                             .action("Refresh", (!self.busy).then_some(M::Refresh)),
@@ -819,7 +834,7 @@ impl App {
                         )
                     ]
                     .align_y(Center),
-                    scrollable(cards).height(Fill)
+                    scroll(cards).height(Fill)
                 ]
                 .spacing(10)
                 .into()
@@ -947,7 +962,7 @@ impl App {
                 ))
                 .push(iced::widget::rule::horizontal(1));
         }
-        scrollable(
+        scroll(
             column![header, table]
                 .spacing(self.ui.font_size.0 * 2. + 16.)
                 .padding([23., padding])
@@ -1004,7 +1019,7 @@ impl App {
                 )));
             }
         }
-        scrollable(body.push(self.ui.action("Reset", Some(M::ResetDev))))
+        scroll(body.push(self.ui.action("Reset", Some(M::ResetDev))))
             .height(Fill)
             .into()
     }

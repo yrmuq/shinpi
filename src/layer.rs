@@ -39,7 +39,7 @@ impl Renderer {
             let fade = self
                 .fade
                 .clone()
-                .filter(|_| p.motion.is_some_and(|m| m.kind != Transition::History));
+                .filter(|_| p.motion.is_some_and(Motion::slides_panel));
             return shell::next_frame(id, self.sender.clone(), fade, self.pending.clone());
         }
         let Message::Render(next) = msg else {
@@ -82,7 +82,9 @@ impl Renderer {
         }
         if let (Some(id), Some(layout)) = (id, layout) {
             if let Some(p) = previous.filter(|p| {
-                p.size() != layout.size() || p.anchor != layout.anchor || p.margin != layout.margin
+                p.layer_size() != layout.layer_size()
+                    || p.anchor != layout.anchor
+                    || p.margin != layout.margin
             }) {
                 if p.margin == layout.margin {
                     return Task::done(Message::LayoutChange {
@@ -101,7 +103,7 @@ impl Renderer {
     }
     fn view(&self, id: Id) -> Element<'_, Message> {
         if let Some(p) = self.current.as_ref().filter(|p| p.panel == Some(id)) {
-            if let Some(layout) = p.layout {
+            if let Some(layout) = self.requested {
                 return p.panel_view(layout, Backend::Layer);
             }
         }

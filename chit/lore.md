@@ -19,9 +19,13 @@
 
 - Reserve the full grid width even when there are fewer devices than columns so notification text always has the same amount of space.
 
+- Keep the tray layer at a constant height as notifications change. Limit its input region to the visible area so unused space passes clicks through.
+
 ## Compatibility Workarounds
 
 - softbuffer 0.4.8 drops the alpha channel on Wayland. Keep ARGB8888 on both creation and resize until iced supports transparent software buffers upstream.
+
+- iced_winit 0.14.1 ignores synchronous resize results on Wayland, stretching the previous buffer. Keep the local fix until upstream updates the viewport after programmatic resize.
 
 ## External Compatibility Constraints
 

@@ -5,6 +5,7 @@ pub enum Kind {
     Open,
     Close,
     History,
+    Notice,
 }
 
 #[derive(Clone, Copy)]
@@ -17,6 +18,10 @@ pub struct Motion {
 }
 
 impl Motion {
+    pub fn slides_panel(self) -> bool {
+        matches!(self.kind, Kind::Open | Kind::Close)
+    }
+
     pub fn new(kind: Kind, from: u32, to: u32) -> Self {
         Self {
             kind,
@@ -30,7 +35,7 @@ impl Motion {
     // Plasma limits travel to eight lines and fades taller windows during the slide.
     pub fn slide(&self, height: u32, line: f32) -> (u32, u32) {
         let travel = line.round() as u32 * 8;
-        if self.kind == Kind::History || height <= travel {
+        if !self.slides_panel() || height <= travel {
             return (self.height, u32::MAX);
         }
         let visible = f64::from(self.height.min(height)) / f64::from(height);
