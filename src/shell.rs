@@ -389,7 +389,7 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
     history = history.min((h - inset - devices as i32 - 8).max(0) as u32);
     let height = devices + if cfg.history_hidden { 0 } else { history };
     let right = (w - width as i32 - 8).max(8);
-    let bottom = (h - height as i32 - 8).max(8);
+    let bottom = (h - height as i32).max(8);
     let mut anchor = match cfg.panel_position {
         1 => Anchor::Top | Anchor::Left,
         2 => Anchor::Top,
@@ -544,6 +544,8 @@ mod tests {
                 assert!(!panel.top());
                 assert_eq!(panel.margin.bottom, 0);
                 assert_eq!(panel.cropped(1).margin.bottom, 0);
+                let edge = if position == 0 { 760. } else { 800. };
+                assert_eq!(panel.point.y + panel.height() as f32, edge);
             }
         }
     }

@@ -83,6 +83,7 @@ impl App {
             _ => layout.open(self.backend),
         };
         self.ui.panel = Some(id);
+        self.panel_focused = false;
         self.ui.layout = Some(layout);
         self.ui.motion = animate.then(|| Motion::new(Transition::Open, 1, layout.height()));
         task
@@ -484,6 +485,7 @@ impl App {
             }
             Window(id, event) => match event {
                 Win::Focused if self.ui.panel == Some(id) => {
+                    self.panel_focused = true;
                     self.last_blur = None;
                     return Task::none();
                 }
@@ -509,6 +511,10 @@ impl App {
                     return Task::none();
                 }
                 Win::Unfocused if self.ui.panel == Some(id) && !self.ui.pinned => {
+                    // X11 may report the initial unfocused state before the WM grants focus.
+                    if self.backend == Backend::X11 && !self.panel_focused {
+                        return Task::none();
+                    }
                     // Seat changes can produce a leave/enter pair on the same surface.
                     let at = Instant::now();
                     self.last_blur = Some(at);

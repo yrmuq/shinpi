@@ -34,6 +34,7 @@ wait_for() {
     done
     printf 'Timed out waiting for %s\n' "$label" >&2
     tail -30 "$probe/kwin.log" "$probe/plasma.log" 2>/dev/null || true
+    tail -25 "$probe/animated.log" 2>/dev/null || true
     return 1
 }
 

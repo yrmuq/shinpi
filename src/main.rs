@@ -234,6 +234,7 @@ struct App {
     input: Option<(Number, String)>,
     drag: Option<(String, usize)>,
     last_blur: Option<Instant>,
+    panel_focused: bool,
     last_toggle: Option<Instant>,
 }
 
@@ -409,6 +410,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             input: None,
             drag: None,
             last_blur: None,
+            panel_focused: false,
             last_toggle: None,
         };
         (app, task)
