@@ -12,16 +12,15 @@
 - `src/about.rs` — таблица компонентов из README и пять быстрых нажатий на логотип для переключения Dev.
 - `src/updates.rs` — автоматическая или ручная проверка стабильного релиза GitHub с защитой от повторных запросов и открытие разрешённых ссылок через desktop portal.
 - `src/tray.rs` — StatusNotifier через `ksni`.
-- `src/place.rs`, `kwin/placer.js` — безопасное обновление правил KWin с резервной копией и поддержкой `Order`/старого `rules`, загрузка отдельного скрипта, ожидание применения правил до показа трея и размещение панелей по отдельным классам с защитой от циклических изменений геометрии. Во Flatpak применяется скрипт KWin без записи системных правил.
+- `src/place.rs`, `kwin/placer.js` — безопасное обновление правил KWin с резервной копией и поддержкой `Order`/старого `rules`, загрузка отдельного скрипта, ожидание применения правил до показа трея и размещение панелей по отдельным классам с защитой от циклических изменений геометрии. Flatpak также использует правила KWin.
 - `ui/app.slint` — панели устройств/уведомлений, настройки с Dev и Reset, «О программе» с таблицей компонентов и дочерние диалоги добавления/редактирования/диагностики; `slint` с `FemtoVG`.
 - `packaging/` — desktop entry и правила `udev` для поддерживаемых HID.
 - `tests/placement.mjs` — размещение у четырёх сторон панели и границ экрана, поздняя идентификация окон и исключение панелей трея из панели задач.
-- `.github/workflows/check.yml`, `dev.yml`, `appimage-smoke.yml` — проверка PR, сборка x86_64 AppImage и разового Flatpak для черновика dev, проверка GitHub digest пакетов черновика и запуск AppImage в Wayland/X11 на Ubuntu и Fedora.
-- `.github/workflows/release.yml`, `packaging/release/`, `packaging/tools/src/flow.rs` — стабильный выпуск после merge dev или по пятничной отсечке main, резервирование версий, публикация проверенных пакетов с единым `SHA256SUMS` и обновление версии.
-- `.github/workflows/sync-dev.yml` — синхронизация main → dev и постановка dev-сборки.
-- `.github/dependabot.yml`, `packaging/dependencies/` — еженедельные PR Cargo, GitHub Actions и платформенных версий в main, вливание совместимых обновлений по результатам проверок.
-- `.github/workflows/trivy.yml`, `trivy-scheduled.yml`, `packaging/security/` — сканы PR и точного dev SHA, еженедельная проверка main, исправления и исключения.
-- `.github/workflows/verify-packages.yml`, `packaging/tests/` — запуск опубликованного AppImage и Flatpak в отдельных Wayland/X11 сессиях и обновление через Gear Lever.
+- `.github/workflows/` — вызовы общих процессов `yrmuq/.github` для проверок PR, черновиков dev, синхронизации, Trivy, стабильных выпусков и проверки установленных пакетов. Интеграция Plasma проверяется отдельно.
+- `renovate.json` — общий пресет обновлений зависимостей в main.
+- `packaging/release/`, `packaging/tools/src/flow.rs` — выбор версии, резервирование и публикация стабильной сборки с единым `SHA256SUMS`.
+- `packaging/security/` — проверка охвата Cargo.lock и применимости исправлений перед выпуском.
+- `packaging/tests/` — запуск пакетов в Wayland/X11, проверка Plasma и обновления через Gear Lever.
 - `.github/actions/`, `packaging/check.sh` — инструменты выпуска, Rust, кеши и проверки для CI.
 - `packaging/tools/src/{draft,checks,pins,notes}.rs` — обновление черновика, контрольные суммы и метаданные пакетов, пин AppImage и заметки к еженедельным релизам.
 - `packaging/appimage/` — сборка x86_64 AppImage, проверка состава и стабильных метаданных zsync.

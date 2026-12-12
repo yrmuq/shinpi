@@ -16,7 +16,6 @@
 
 ## External Compatibility Constraints
 
-- Use `SHINPI_DEPENDENCY_TOKEN` for platform and Trivy PRs so GitHub starts their checks without manual approval. Set `SHINPI_DEPENDENCY_ACTOR` when the credential belongs to an account other than the repository owner.
 - Keep the existing Flatpak signing key, application ID and GitHub Pages remote so installed Flatpaks can update in place.
 
 - `flatpak-builder --run` rejects `--user`; the sandbox launch check passes only `--arch`, because that mode has a separate option table from the build command.

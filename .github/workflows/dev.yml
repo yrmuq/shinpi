@@ -8,117 +8,22 @@ on:
         description: Include an x86_64 Flatpak test bundle
         type: boolean
         default: false
-      before:
-        description: Previous dev SHA for an automated branch sync
-        type: string
-      refresh:
-        description: Refresh the draft after stable version publication
-        type: boolean
-        default: false
   push:
     branches: [dev]
-
+    paths-ignore:
+      - README.md
+      - VERSION
+      - .github/**
+      - docs/**
+      - assets/**
+      - chit/**
+      - .trivyignore.yaml
+      - renovate.json
 permissions:
-  contents: read
+  contents: write
   actions: read
-
 jobs:
-  plan:
-    if: github.ref == 'refs/heads/dev'
-    runs-on: ubuntu-26.04
-    outputs:
-      build: ${{ steps.plan.outputs.build }}
-    concurrency:
-      group: development-plan
-      cancel-in-progress: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: sh .github/scripts/check-infra.sh
-      - id: plan
-        env:
-          BEFORE: ${{ github.event.before || inputs.before }}
-          REFRESH: ${{ inputs.refresh }}
-        run: |
-          build=true
-          if [ -n "$BEFORE" ] && [ "$REFRESH" != true ]; then
-            build=$(sh packaging/release/program-changes.sh "$BEFORE" "$GITHUB_SHA")
-          fi
-          echo "build=$build" >> "$GITHUB_OUTPUT"
-  appimage:
-    needs: plan
-    if: needs.plan.outputs.build == 'true'
-    runs-on: ubuntu-26.04
-    env:
-      SHINPI_DEV_DRAFT: "true"
-    timeout-minutes: ${{ inputs.include_flatpak && 90 || 35 }}
-    outputs:
-      needed: ${{ steps.plan.outputs.needed }}
-    concurrency:
-      group: development-build
-      cancel-in-progress: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/tools
-      - name: Skip a successful build of the same commit and formats
-        id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INCLUDE_FLATPAK: ${{ inputs.include_flatpak }}
-        run: '"$SHINPI_TOOLS" dev-needed'
-      - uses: ./.github/actions/setup
-        if: steps.plan.outputs.needed == 'true'
-        with:
-          cache: appimage
-          flatpak: ${{ inputs.include_flatpak && 'test' || '' }}
-      - if: steps.plan.outputs.needed == 'true'
-        run: sh packaging/check.sh
-      - if: steps.plan.outputs.needed == 'true'
-        run: |
-          sh packaging/appimage/build.sh
-          sh packaging/appimage/check.sh
-      - if: steps.plan.outputs.needed == 'true' && inputs.include_flatpak
-        run: |
-          sh packaging/flatpak/build.sh x86_64 test
-          sh packaging/tests/native-flatpak.sh test
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.plan.outputs.needed == 'true'
-        with:
-          name: development-packages
-          path: dist/
-          if-no-files-found: error
-          retention-days: 3
-  smoke:
-    needs: appimage
-    if: needs.appimage.outputs.needed == 'true'
-    uses: ./.github/workflows/appimage-smoke.yml
+  dev:
+    uses: yrmuq/.github/.github/workflows/dev-draft.yml@main
     with:
-      artifact: development-packages
-  publish:
-    needs: [appimage, smoke]
-    if: needs.appimage.outputs.needed == 'true'
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    concurrency:
-      group: distribution-uploads
-      queue: max
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/tools
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: development-packages
-          path: dist
-      - name: Update the draft for the current dev commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INCLUDE_FLATPAK: ${{ inputs.include_flatpak }}
-        run: '"$SHINPI_TOOLS" draft'
+      include_flatpak: ${{ inputs.include_flatpak || false }}
