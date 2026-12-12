@@ -46,7 +46,8 @@ enum Dialog {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Number {
-    Width,
+    PanelScale,
+    TileColumns,
     History,
     Threshold,
     Repeat,
@@ -439,6 +440,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .subscription(App::subscription)
+        .scale_factor(|app: &App, id| app.ui.scale_factor(id))
         .theme(|app: &App, id| app.ui.theme(id))
         .style(|app: &App, t| app.ui.style(t))
         .run();

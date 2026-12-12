@@ -1,5 +1,5 @@
 // Lay out both cards at full size and reveal only the area configured by the compositor.
-use crate::{Layout as PanelLayout, Message, Panel, Transition};
+use crate::{Backend, Layout as PanelLayout, Message, Panel, Transition};
 use iced::{
     advanced::{
         layout, mouse, overlay, renderer,
@@ -16,6 +16,7 @@ pub struct Viewport<'a> {
     requested: f32,
     slide: bool,
     animate: Option<window::Id>,
+    redraw_frame: bool,
 }
 
 #[derive(Default)]
@@ -37,7 +38,10 @@ impl Pointer {
             self.resized(height);
             if self.sample.is_none_or(|(last, h)| {
                 let at = h + (p.y - last.y);
-                last.x != p.x || !self.sizes.contains(&at) || (at == height && h != height)
+                let matches = |size: &f32| (at - size).abs() < 0.01;
+                last.x != p.x
+                    || !self.sizes.iter().any(matches)
+                    || (matches(&height) && h != height)
             }) {
                 self.sizes.clear();
                 self.sizes.push(height);
@@ -58,26 +62,28 @@ impl Pointer {
 
 // In an ordinary Wayland window keep the header in place and scroll within the available space.
 fn fixed_heights(height: f32, geometry: PanelLayout, requested: f32) -> (f32, f32) {
-    let full = geometry.history as f32;
-    let history = full.min((height - 52.).max(0.));
-    let progress = ((requested - geometry.devices as f32) / full.max(1.)).clamp(0., 1.);
-    (height - (history * progress).round(), history)
+    let full = geometry.logical(geometry.history);
+    let history = full.min((height - crate::shell::HEADER as f32).max(0.));
+    let progress = ((requested - geometry.logical(geometry.devices)) / full.max(1.)).clamp(0., 1.);
+    (height - history * progress, history)
 }
 
 impl<'a> Viewport<'a> {
     pub fn view(
         panel: &Panel,
         geometry: PanelLayout,
-        fixed: bool,
+        backend: Backend,
         devices: Element<'a, Message>,
         history: Element<'a, Message>,
     ) -> Element<'a, Message> {
         Element::new(Self {
             children: [devices, history],
             geometry,
-            fixed,
-            requested: panel.motion.map_or(geometry.height(), |m| m.height.max(1)) as f32,
+            fixed: backend == Backend::Wayland,
+            requested: geometry
+                .logical(panel.motion.map_or(geometry.height(), |m| m.height.max(1))),
             slide: panel.motion.is_some_and(|m| m.kind != Transition::History),
+            redraw_frame: backend != Backend::X11,
             animate: panel
                 .panel
                 .filter(|_| panel.motion.is_some_and(|m| m.height > 0)),
@@ -85,10 +91,10 @@ impl<'a> Viewport<'a> {
     }
 
     fn offsets(&self, h: f32) -> [f32; 2] {
-        let d = self.geometry.devices as f32;
-        let n = self.geometry.history as f32;
+        let d = self.geometry.logical(self.geometry.devices);
+        let n = self.geometry.logical(self.geometry.history);
         if self.slide {
-            let full = self.geometry.height() as f32;
+            let full = self.geometry.logical(self.geometry.height());
             if self.geometry.top() {
                 [h - full, h - full + d]
             } else {
@@ -151,7 +157,10 @@ impl Widget<Message, Theme, Renderer> for Viewport<'_> {
         } else {
             (
                 self.offsets(size.height),
-                [self.geometry.devices as f32, self.geometry.history as f32],
+                [
+                    self.geometry.logical(self.geometry.devices),
+                    self.geometry.logical(self.geometry.history),
+                ],
             )
         };
         let nodes = self
@@ -191,7 +200,7 @@ impl Widget<Message, Theme, Renderer> for Viewport<'_> {
             *pointer = Pointer::default();
         }
         pointer.observe(cursor, layout.bounds().height);
-        if matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
+        if self.redraw_frame && matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
             if let Some(id) = self.animate {
                 shell.publish(Message::Frame(id));
             }
@@ -299,10 +308,10 @@ mod tests {
         let mut cfg = crate::config::Config::default();
         cfg.record_notice("test".into(), 0, true);
         let geometry = crate::shell::layout(&cfg, &[], None);
-        let closed = geometry.devices as f32;
+        let closed = geometry.logical(geometry.devices);
         let open = geometry.height() as f32;
-        assert_eq!(fixed_heights(open, geometry, closed), (open, 88.));
-        assert_eq!(fixed_heights(open, geometry, open), (closed, 88.));
+        assert_eq!(fixed_heights(open, geometry, closed), (open, 79.));
+        assert_eq!(fixed_heights(open, geometry, open), (closed, 79.));
         assert_eq!(fixed_heights(120., geometry, open), (52., 68.));
     }
 

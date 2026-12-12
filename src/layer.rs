@@ -102,7 +102,7 @@ impl Renderer {
     fn view(&self, id: Id) -> Element<'_, Message> {
         if let Some(p) = self.current.as_ref().filter(|p| p.panel == Some(id)) {
             if let Some(layout) = p.layout {
-                return p.panel_view(layout, false);
+                return p.panel_view(layout, Backend::Layer);
             }
         }
         space().into()
@@ -168,6 +168,9 @@ pub fn start(
                     _ => Scope::All,
                 })
                 .subscription(Renderer::subscription)
+                .scale_factor(|r: &Renderer, id| {
+                    r.current.as_ref().map_or(1., |p| p.scale_factor(id))
+                })
                 .theme(Renderer::theme)
                 .style(Renderer::style)
                 .wl_settings(ExWlSettings {

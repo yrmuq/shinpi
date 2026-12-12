@@ -121,8 +121,9 @@ flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --
 ' > "$probe/animated.log" 2>&1 &
 animated_pid=$!
 wait_for 'animated tray panel' rendered animated.log
-wait_for 'full height including history' grep -Eq 'zwlr_layer_surface_v1.*\.set_size\(300, 228\)' "$probe/animated.log"
+wait_for 'full height including history' grep -Eq 'zwlr_layer_surface_v1.*\.set_size\(300, 219\)' "$probe/animated.log"
 grep -Eq 'zwlr_layer_surface_v1.*\.set_size\([0-9]+, 1\)' "$probe/animated.log"
+wait_for 'ARGB tray buffer' grep -Eq 'wl_shm_pool.*\.create_buffer\(.*,[[:space:]]*0\)' "$probe/animated.log"
 grep 'set_multiplier' "$probe/animated.log" | tail -3 || true
 kill -0 "$animated_pid"
 printf '%s\n' 'Plasma verified instant and animated tray opening with zero bottom margin'

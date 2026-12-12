@@ -40,3 +40,7 @@ codegen-units = 1
 opt-level = "s"
 strip = true
 panic = "abort"
+
+[patch.crates-io]
+# Preserve tiny-skia's premultiplied alpha on Wayland, including after a resize.
+softbuffer = { path = "third_party/softbuffer" }

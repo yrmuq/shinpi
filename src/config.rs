@@ -19,7 +19,11 @@ pub struct Config {
     pub notifications: bool,
     pub low_threshold: u8,
     pub repeat_minutes: u32,
-    pub panel_width: u32,
+    #[serde(rename = "panel_width", skip_serializing)]
+    legacy_width: Option<u32>,
+    #[serde(default)]
+    pub panel_scale: u32,
+    pub tile_columns: u32,
     pub panel_position: u8,
     #[serde(skip_serializing_if = "is_false")]
     pub tray_animations: bool,
@@ -54,7 +58,9 @@ impl Default for Config {
             notifications: true,
             low_threshold: 15,
             repeat_minutes: 60,
-            panel_width: 300,
+            legacy_width: None,
+            panel_scale: 100,
+            tile_columns: 3,
             panel_position: 0,
             tray_animations: false,
             legacy_history_enabled: None,
@@ -85,7 +91,22 @@ pub struct Selected {
 }
 
 impl Config {
+    pub fn set_panel_scale(&mut self, percent: u32) {
+        self.panel_scale = (percent.clamp(75, 150) + 2) / 5 * 5;
+    }
+
+    pub fn set_tile_columns(&mut self, columns: u32) {
+        self.tile_columns = columns.clamp(3, 6);
+    }
+
     pub fn normalize_metrics(&mut self) {
+        let width = self.legacy_width.take().unwrap_or(300);
+        self.set_panel_scale(if self.panel_scale == 0 {
+            width.clamp(280, 800) / 3
+        } else {
+            self.panel_scale
+        });
+        self.set_tile_columns(self.tile_columns);
         self.settings_width = self.settings_width.clamp(360, 2200);
         self.settings_height = self.settings_height.clamp(240, 1800);
         self.logo_size = self.logo_size.clamp(32, 256);
@@ -145,7 +166,8 @@ impl Config {
         self.tiles = defaults.tiles;
         self.tray_orientation = defaults.tray_orientation;
         self.colored_icon = defaults.colored_icon;
-        self.panel_width = defaults.panel_width;
+        self.panel_scale = defaults.panel_scale;
+        self.tile_columns = defaults.tile_columns;
         self.panel_position = defaults.panel_position;
         self.tray_animations = defaults.tray_animations;
         self.legacy_history_enabled = None;
@@ -277,7 +299,6 @@ pub fn load() -> Config {
         },
         Err(_) => Config::default(),
     };
-    config.panel_width = config.panel_width.clamp(280, 800);
     if config.panel_position > 8 {
         config.panel_position = 0;
     }
@@ -309,6 +330,25 @@ pub fn save(config: &Config) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_preferences_migrate_once_and_snap_to_supported_values() {
+        for (json, scale, columns) in [
+            (r#"{"panel_width":360}"#, 120, 3),
+            (r#"{"panel_width":800}"#, 150, 3),
+            (
+                r#"{"panel_width":360,"panel_scale":108,"tile_columns":2}"#,
+                110,
+                3,
+            ),
+            (r#"{"panel_scale":50,"tile_columns":20}"#, 75, 6),
+        ] {
+            let mut cfg: Config = serde_json::from_str(json).unwrap();
+            cfg.normalize_metrics();
+            assert_eq!((cfg.panel_scale, cfg.tile_columns), (scale, columns));
+            assert!(!serde_json::to_string(&cfg).unwrap().contains("panel_width"));
+        }
+    }
 
     #[test]
     fn recent_notifications_limits_storage_and_dismissal_does_not_reveal_old_entries() {
@@ -438,7 +478,8 @@ mod tests {
         config.auto_check_updates = false;
         config.theme = "dark".into();
         config.language = "Russian".into();
-        config.panel_width = 450;
+        config.panel_scale = 125;
+        config.tile_columns = 5;
         config.panel_position = 8;
         assert!(!config.tray_animations);
         config.tray_animations = true;
@@ -472,7 +513,7 @@ mod tests {
         assert!(!restored.record_window_size(900, 800));
         assert!(restored.dev_tab);
         assert_eq!(restored.theme, "dark");
-        assert_eq!(restored.panel_width, 450);
+        assert_eq!((restored.panel_scale, restored.tile_columns), (125, 5));
         assert_eq!(restored.panel_position, 8);
         assert!(restored.tray_animations);
         assert_eq!(
@@ -488,7 +529,7 @@ mod tests {
         assert!(!restored.auto_check_updates);
         assert!(!restored.dev_tab);
         assert!(restored.theme.is_empty() && restored.language.is_empty());
-        assert_eq!(restored.panel_width, 300);
+        assert_eq!((restored.panel_scale, restored.tile_columns), (100, 3));
         assert_eq!(restored.panel_position, 0);
         assert!(!restored.tray_animations);
         assert!(!restored.notifications);
@@ -539,7 +580,8 @@ mod tests {
         let mut config: Config = serde_json::from_str("{\"theme\":\"dark\"}").unwrap();
         assert!(config.devices.is_empty());
         assert!(config.colored_icon);
-        assert_eq!(config.panel_width, 300);
+        config.normalize_metrics();
+        assert_eq!((config.panel_scale, config.tile_columns), (100, 3));
         assert_eq!(config.panel_position, 0);
         assert_eq!(config.history_count, 3);
         assert!(!config.history_hidden && config.history_count > 0);

@@ -22,6 +22,16 @@ impl App {
             iced::time::every(Duration::from_secs(2)).map(|_| ThemePoll),
         ];
 
+        // X11 resize events can coalesce and drop the last redraw of a transition.
+        if self.backend == Backend::X11 && self.ui.motion.is_some_and(|m| m.height > 0) {
+            if let Some(id) = self.ui.panel {
+                list.push(
+                    iced::time::every(Duration::from_millis(16))
+                        .with(id)
+                        .map(|(id, _)| Frame(id)),
+                );
+            }
+        }
         if self.ui.config.history.iter().any(notices::Note::closing) {
             list.push(iced::time::every(Duration::from_millis(16)).map(|_| Tick));
         }
@@ -141,7 +151,12 @@ impl App {
             if self.ui.layout != Some(next) || stop {
                 let before = self.ui.surface();
                 let previous = self.ui.layout.replace(next);
-                if !self.ui.config.tray_animations {
+                if previous.is_some_and(|p| p.width != next.width || p.scale != next.scale) {
+                    self.ui.motion = None;
+                    if self.backend == Backend::Wayland {
+                        return window::resize(id, next.window_size());
+                    }
+                } else if !self.ui.config.tray_animations {
                     // A bottom layer must finish presenting the click before changing its origin.
                     self.ui.motion = before
                         .filter(|old| {
@@ -724,7 +739,8 @@ impl App {
             Change(n, v) => {
                 self.input = None;
                 match n {
-                    Number::Width => self.ui.config.panel_width = v.clamp(280, 800),
+                    Number::PanelScale => self.ui.config.set_panel_scale(v),
+                    Number::TileColumns => self.ui.config.set_tile_columns(v),
                     Number::History => {
                         self.ui.config.set_history_count(v);
                         self.ui.config.history_hidden = false;

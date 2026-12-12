@@ -59,7 +59,7 @@ impl Fade {
         let (height, opacity) = match panel.motion {
             Some(m) if m.height > 0 => {
                 let line = iced::advanced::text::LineHeight::default().to_absolute(panel.font_size);
-                m.slide(layout.height(), line.0)
+                m.slide(layout.height(), line.0 * layout.scale)
             }
             _ => (layout.height(), u32::MAX),
         };
@@ -255,8 +255,15 @@ pub const POSITIONS: [&str; 9] = [
     "Bottom right",
 ];
 
+pub const TILE: u32 = 92;
+pub const GAP: u32 = 6;
+pub const PADDING: u32 = 8;
+pub const CARD: u32 = 71;
+pub const HEADER: u32 = 52;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Layout {
+    pub scale: f32,
     pub width: u32,
     pub devices: u32,
     pub history: u32,
@@ -268,6 +275,10 @@ pub struct Layout {
 }
 
 impl Layout {
+    // Surface dimensions include the tray zoom. Iced lays out widgets before zooming.
+    pub fn logical(self, pixels: u32) -> f32 {
+        pixels as f32 / self.scale
+    }
     pub fn height(self) -> u32 {
         self.height
     }
@@ -283,6 +294,9 @@ impl Layout {
     }
     pub fn size(self) -> Size {
         Size::new(self.width as f32, self.height() as f32)
+    }
+    pub fn window_size(self) -> Size {
+        Size::new(self.logical(self.width), self.logical(self.height))
     }
     pub fn layer_size(self) -> LayerSize {
         LayerSize::px(self.width, self.height())
@@ -305,7 +319,7 @@ impl Layout {
     pub fn open(self, backend: Backend) -> (window::Id, Task<Message>) {
         let x11 = backend == Backend::X11;
         let (id, task) = window::open(window::Settings {
-            size: self.size(),
+            size: self.window_size(),
             decorations: false,
             resizable: false,
             transparent: true,
@@ -337,7 +351,7 @@ impl Layout {
                 }),
             ]),
             Backend::X11 => Task::batch([
-                window::resize(id, self.size()),
+                window::resize(id, self.window_size()),
                 window::move_to(id, self.point),
             ]),
             // A regular Wayland window can keep its old buffer after a client resize.
@@ -359,20 +373,33 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
             size: (1920, 1080),
         });
     let (w, h) = screen.size;
-    let width = cfg.panel_width.min((w - 16).max(1) as u32);
-    let columns = ((width.saturating_sub(10) / 94).clamp(1, 3)) as usize;
-    let rows = cfg.devices.len();
-    let content = if cfg.tiles {
-        (rows.div_ceil(columns) * 98).saturating_sub(6)
+    let columns = cfg.tile_columns;
+    let base_width = if cfg.tiles {
+        2 * PADDING + columns * TILE + (columns - 1) * GAP
     } else {
-        rows * 46
+        300
     };
-    let devices = (52 + content.clamp(88, 420) as u32).min((h - 24).max(1) as u32);
+    let available = (w - 16).max(1) as u32;
+    let (numerator, denominator) = if (base_width * cfg.panel_scale).div_ceil(100) > available {
+        (available, base_width)
+    } else {
+        (cfg.panel_scale, 100)
+    };
+    let scale = numerator as f32 / denominator as f32;
+    let scaled = |n: u32| (n * numerator).div_ceil(denominator);
+    let width = scaled(base_width);
+    let count = cfg.devices.len() as u32;
+    let content = if cfg.tiles {
+        (count.div_ceil(columns) * (TILE + GAP)).saturating_sub(GAP)
+    } else {
+        count * (40 + GAP)
+    };
+    let devices = scaled(HEADER + content.clamp(88, 420)).min((h - 24).max(1) as u32);
     let mut history = if cfg.history.is_empty() {
         0
     } else {
-        (16 + cfg.history.len() as u32 * 72)
-            .min(360)
+        let cards = cfg.history.len() as u32;
+        scaled((cards * CARD + (cards - 1) * GAP + PADDING).min(360))
             .min((h - 24 - devices as i32).max(0) as u32)
     };
     // Reserve room on the inward side of a side-mounted panel without moving its header.
@@ -456,6 +483,7 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
         }
     }
     Layout {
+        scale,
         width,
         devices,
         history,
@@ -470,6 +498,40 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn square_grid_reserves_empty_columns_and_grows_upward() {
+        use crate::device::{Device, Kind};
+        let mut cfg = Config::default();
+        cfg.tiles = true;
+        cfg.record_notice("test".into(), 0, true);
+        cfg.record_notice("test".into(), 1, true);
+        for i in 1u32..=7 {
+            cfg.add(&Device::new(
+                i.to_string(),
+                "Mouse".into(),
+                Kind::Mouse,
+                "BlueZ",
+            ));
+            for cols in 3..=6 {
+                cfg.set_tile_columns(cols);
+                for scale in (75..=150).step_by(5) {
+                    cfg.set_panel_scale(scale);
+                    let panel = layout(&cfg, &[], None);
+                    let rows = i.div_ceil(cols);
+                    let window = panel.window_size();
+                    assert_eq!((window.width * panel.scale).round(), panel.width as f32);
+                    assert_eq!((window.height * panel.scale).round(), panel.height() as f32);
+                    assert_eq!(panel.width, ((10 + 98 * cols) * scale).div_ceil(100));
+                    assert_eq!(panel.devices, ((46 + 98 * rows) * scale).div_ceil(100));
+                    assert_eq!(panel.history, (156 * scale).div_ceil(100));
+                    assert_eq!(panel.point.y + panel.height() as f32, 1080.);
+                }
+            }
+        }
+        cfg.tiles = false;
+        assert_eq!(layout(&cfg, &[], None).width, 450);
+    }
+
     #[test]
     fn edges_and_negative_monitor_coordinates() {
         let m = Screen {
@@ -564,6 +626,6 @@ mod tests {
         let after = layout(&cfg, &[m], Some((1200, 775)));
         assert_eq!(after.anchor, Anchor::Top);
         assert_eq!(after.point, before.point);
-        assert_eq!(after.height(), before.height() + 88);
+        assert_eq!(after.height(), before.height() + 79);
     }
 }

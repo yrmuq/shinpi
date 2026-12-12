@@ -60,6 +60,12 @@ impl Panel {
         format!("{}…", name.get(..end).unwrap_or_default().trim_end())
     }
 
+    pub fn scale_factor(&self, id: Id) -> f32 {
+        self.layout
+            .filter(|_| self.panel == Some(id))
+            .map_or(1., |l| l.scale)
+    }
+
     pub fn theme(&self, _: Id) -> Theme {
         let p = &self.palette;
         Theme::custom(
@@ -74,7 +80,7 @@ impl Panel {
     }
     pub fn style(&self, _: &Theme) -> iced::theme::Style {
         iced::theme::Style {
-            background_color: color(self.palette.window),
+            background_color: Color::TRANSPARENT,
             text_color: color(self.palette.text),
         }
     }
@@ -200,7 +206,8 @@ impl Panel {
             .into()
     }
 
-    pub fn panel_view(&self, layout: Layout, fixed: bool) -> El<'_> {
+    pub fn panel_view(&self, layout: Layout, backend: Backend) -> El<'_> {
+        let fixed = backend == Backend::Wayland;
         let cfg = &self.config;
         let p = &self.palette;
         let i = usize::from(cfg.history_count > 0);
@@ -260,21 +267,20 @@ impl Panel {
             .into()
         } else {
             let cols = if cfg.tiles {
-                (layout.width.saturating_sub(10) / 94).clamp(1, 3) as usize
+                cfg.tile_columns as usize
             } else {
                 1
             };
-            let mut rows = column![].spacing(6);
+            let width = if cfg.tiles {
+                shell::TILE as f32
+            } else {
+                layout.logical(layout.width) - 2. * shell::PADDING as f32
+            };
+            let mut rows = column![].spacing(shell::GAP).width(Fill);
             for chunk in cfg.devices.chunks(cols) {
-                let mut line = row![].spacing(6);
+                let mut line = row![].spacing(shell::GAP).width(Fill);
                 for d in chunk {
-                    line = line.push(self.device(
-                        d,
-                        (layout.width.saturating_sub(10) as f32 / cols as f32) - 6.,
-                    ));
-                }
-                for _ in chunk.len()..cols {
-                    line = line.push(space().width(Fill));
+                    line = line.push(self.device(d, width));
                 }
                 rows = rows.push(line);
             }
@@ -283,10 +289,10 @@ impl Panel {
         let devices = container(column![header, list].spacing(4))
             .width(Fill)
             .height(Fill)
-            .padding(8)
+            .padding(shell::PADDING as f32)
             .style(|_| frame(p.window, p.frame));
         let history: El = if layout.history > 0 {
-            let mut notes = column![].spacing(1);
+            let mut notes = column![].spacing(shell::GAP);
             for (j, n) in cfg.history.iter().rev().enumerate() {
                 let close = self.tool(
                     "Dismiss notification",
@@ -328,25 +334,29 @@ impl Panel {
                     row![container(notice).width(Fill).clip(true), close].align_y(Center),
                 )
                 .padding([4, 8])
-                .center_y(71)
+                .center_y(shell::CARD)
                 .width(Fill)
                 .style(|_| frame(p.window, p.frame));
                 notes = notes.push(
                     pin(card)
-                        .x(n.progress() * layout.width as f32)
-                        .height(71)
+                        .x(n.progress() * layout.logical(layout.width))
+                        .height(shell::CARD)
                         .width(Fill),
                 );
             }
             container(scrollable(notes).height(Fill))
                 .height(Fill)
                 .width(Fill)
-                .padding([8, 0])
+                .padding(if fixed || layout.top() {
+                    iced::Padding::default().top(shell::PADDING as f32)
+                } else {
+                    iced::Padding::default().bottom(shell::PADDING as f32)
+                })
                 .into()
         } else {
             space().into()
         };
-        viewport::Viewport::view(self, layout, fixed, devices.into(), history)
+        viewport::Viewport::view(self, layout, backend, devices.into(), history)
     }
 
     fn device(&self, d: &config::Selected, width: f32) -> El<'_> {
@@ -384,15 +394,25 @@ impl Panel {
         let name = tooltip(name, text(d.name.clone()), tooltip::Position::FollowCursor)
             .style(container::rounded_box);
         let body: El = if tiles {
-            column![icon, name, value].spacing(4).align_x(Center).into()
+            column![
+                container(icon).center_x(Fill),
+                column![name, container(value).center_x(Fill)].spacing(1)
+            ]
+            .spacing(4)
+            .width(Fill)
+            .into()
         } else {
             row![icon, name, value].spacing(8).align_y(Center).into()
         };
         container(body)
-            .center_y(if tiles { 92 } else { 40 })
-            .width(Fill)
+            .center_y(if tiles { shell::TILE } else { 40 })
+            .width(if tiles { Length::Fixed(width) } else { Fill })
             .clip(true)
-            .padding([4, if tiles { 6 } else { 8 }])
+            .padding(if tiles {
+                iced::Padding::from([4, 6]).top(7)
+            } else {
+                iced::Padding::from([4, 8])
+            })
             .style(|_| frame(p.button, p.frame))
             .into()
     }
@@ -407,7 +427,7 @@ impl App {
                 .style(|_| container::background(color(self.ui.palette.window)))
                 .into()
         } else if let Some(layout) = self.ui.layout.filter(|_| self.ui.panel == Some(id)) {
-            self.ui.panel_view(layout, self.backend == Backend::Wayland)
+            self.ui.panel_view(layout, self.backend)
         } else {
             space().into()
         }
@@ -495,8 +515,12 @@ impl App {
         .into()
     }
     fn number(&self, label: &str, n: Number, value: u32) -> El<'_> {
-        let enabled =
-            self.ui.config.notifications || !matches!(n, Number::Threshold | Number::Repeat);
+        let enabled = match n {
+            Number::Threshold | Number::Repeat => self.ui.config.notifications,
+            Number::TileColumns => self.ui.config.tiles,
+            _ => true,
+        };
+        let step = if n == Number::PanelScale { 5 } else { 1 };
         let current = self
             .input
             .as_ref()
@@ -518,8 +542,8 @@ impl App {
             label,
             row![
                 input,
-                delta("−", value.saturating_sub(1)),
-                delta("+", value + 1)
+                delta("−", value.saturating_sub(step)),
+                delta("+", value + step)
             ]
             .spacing(3),
         )
@@ -588,7 +612,8 @@ impl App {
                     |i| M::TrayAnimations(i == 1)
                 )
             ),
-            self.number("Panel width, px", Number::Width, c.panel_width),
+            self.number("Panel size, %", Number::PanelScale, c.panel_scale),
+            self.number("Tiles per row", Number::TileColumns, c.tile_columns),
             self.number("Recent notifications", Number::History, c.history_count),
             iced::widget::rule::horizontal(1),
             self.ui.heading("Notifications"),

@@ -17,6 +17,12 @@
 - Apply Recent notifications as a storage limit so dismissing an entry cannot reveal older entries; zero disables history while desktop notifications continue.
 - Treat the instance counter of a directly attached USB HID device as transient and keep selections separate by source, USB port and interface when a hardware address or serial is unavailable.
 
+- Reserve the full grid width even when there are fewer devices than columns so notification text always has the same amount of space.
+
+## Compatibility Workarounds
+
+- softbuffer 0.4.8 drops the alpha channel on Wayland. Keep ARGB8888 on both creation and resize until iced supports transparent software buffers upstream.
+
 ## External Compatibility Constraints
 
 - Keep the existing Flatpak signing key, application ID and GitHub Pages remote so installed Flatpaks can update in place.
