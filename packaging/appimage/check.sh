@@ -2,6 +2,7 @@
 set -eu
 export APPIMAGE_EXTRACT_AND_RUN=1
 ARCH=$(uname -m)
+file packaging/appimage/build/AppDir/.DirIcon | grep -F "PNG image data, 256 x 256"
 dist/Shinpi-$ARCH.AppImage --help
 dist/Shinpi-$ARCH.AppImage --once | target/debug/shinpi-tools check-readings
 dist/Shinpi-$ARCH.AppImage --print-udev-rules | cmp - packaging/70-shinpi.rules
