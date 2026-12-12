@@ -37,7 +37,13 @@ pub fn needed(context: &Context) -> Result<()> {
                 .as_array()
                 .ok_or("Expected a workflow job list")?
                 .iter()
-                .any(|job| job["name"] == "publish" && job["conclusion"] == "success");
+                .any(|job| {
+                    job["name"]
+                        .as_str()
+                        .and_then(|name| name.rsplit(" / ").next())
+                        == Some("publish")
+                        && job["conclusion"] == "success"
+                });
             if built {
                 break;
             }

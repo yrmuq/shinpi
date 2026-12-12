@@ -5,7 +5,6 @@ pub mod checks;
 pub mod draft;
 pub mod flow;
 pub mod notes;
-pub mod pins;
 
 use serde_json::Value;
 use std::io::Write;

@@ -22,7 +22,7 @@
 - `packaging/security/` — проверка охвата Cargo.lock и применимости исправлений перед выпуском.
 - `packaging/tests/` — запуск пакетов в Wayland/X11, проверка Plasma и обновления через Gear Lever.
 - `.github/actions/`, `packaging/check.sh` — инструменты выпуска, Rust, кеши и проверки для CI.
-- `packaging/tools/src/{draft,checks,pins,notes}.rs` — обновление черновика, контрольные суммы и метаданные пакетов, пин AppImage и заметки к еженедельным релизам.
+- `packaging/tools/src/{draft,checks,notes}.rs` — обновление черновика, контрольные суммы и метаданные пакетов, заметки к еженедельным релизам.
 - `packaging/appimage/` — сборка x86_64 AppImage, проверка состава и стабильных метаданных zsync.
 - `packaging/tools/tests/`, `tests/distribution.mjs` — проверка выпуска, стабильных пакетов и обработки результатов Trivy.
 - `assets/icon.svg`, `assets/logo.webp`, `assets/screenshot.webp` — значок приложения, копия логотипа и настоящий скриншот настроек для README.
