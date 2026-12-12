@@ -194,7 +194,6 @@ impl Widget<Message, Theme, Renderer> for Viewport<'_> {
         if matches!(event, Event::Window(window::Event::RedrawRequested(_))) {
             if let Some(id) = self.animate {
                 shell.publish(Message::Frame(id));
-                shell.request_redraw();
             }
         }
         let cursor = self.cursor(tree, layout, cursor);

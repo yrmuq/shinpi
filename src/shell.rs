@@ -1,6 +1,7 @@
 use crate::{config::Config, Message};
 use iced::{window, Point, Size, Task};
 use iced_exwlshell::reexport::{Anchor, LayerSize, Margin, NewLayerShellSettings, OutputOption};
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{
     globals::registry_queue_init, protocol::wl_registry, Connection, Dispatch, QueueHandle,
 };
@@ -35,28 +36,73 @@ pub fn activation_protocol() -> Option<Activation> {
     globals.bind(&queue.handle(), 1..=1, ()).ok()
 }
 
+fn with_surface(
+    id: window::Id,
+    f: impl FnOnce(Option<WlSurface>) + Send + 'static,
+) -> Task<Message> {
+    use raw_window_handle::RawWindowHandle;
+    use wayland_client::{backend::ObjectId, Proxy};
+    window::run(id, move |window| {
+        let surface = || {
+            let handle = window.window_handle().ok()?;
+            let RawWindowHandle::Wayland(raw) = handle.as_raw() else {
+                return None;
+            };
+            // SAFETY: window::run borrows the live layer surface and no raw handle escapes.
+            let object =
+                unsafe { ObjectId::from_ptr(WlSurface::interface(), raw.surface.as_ptr().cast()) }
+                    .ok()?;
+            WlSurface::from_id(&iced_exwlshell::get_wlconnection(), object).ok()
+        };
+        f(surface());
+    })
+    .discard()
+}
+
 // Pass the tray's one-shot activation token to the mapped layer without grabbing the keyboard.
 pub fn activate(id: window::Id, protocol: Activation, token: std::sync::Arc<str>) -> Task<Message> {
-    use raw_window_handle::RawWindowHandle;
-    use wayland_client::{backend::ObjectId, protocol::wl_surface::WlSurface, Proxy};
-    window::run(id, move |window| {
-        let Ok(handle) = window.window_handle() else {
-            return;
-        };
-        let RawWindowHandle::Wayland(raw) = handle.as_raw() else {
-            return;
-        };
-        // SAFETY: window::run borrows the live layer surface and no handle escapes this callback.
-        let Ok(object) =
-            (unsafe { ObjectId::from_ptr(WlSurface::interface(), raw.surface.as_ptr().cast()) })
-        else {
-            return;
-        };
-        if let Ok(surface) = WlSurface::from_id(&iced_exwlshell::get_wlconnection(), object) {
+    with_surface(id, move |surface| {
+        if let Some(surface) = surface {
             protocol.activate(token.to_string(), &surface);
         }
     })
-    .discard()
+}
+
+// Wait for the compositor before moving a bottom-anchored surface with its previous buffer.
+pub fn next_frame(
+    id: window::Id,
+    sender: tokio::sync::mpsc::UnboundedSender<Message>,
+) -> Task<Message> {
+    use wayland_client::{
+        backend::{self, ObjectData, ObjectId},
+        protocol::{wl_callback::WlCallback, wl_surface},
+        Proxy,
+    };
+    struct Frame(window::Id, tokio::sync::mpsc::UnboundedSender<Message>);
+    impl ObjectData for Frame {
+        fn event(
+            self: std::sync::Arc<Self>,
+            _: &backend::Backend,
+            _: backend::protocol::Message<ObjectId, std::os::fd::OwnedFd>,
+        ) -> Option<std::sync::Arc<dyn ObjectData>> {
+            let _ = self.1.send(Message::Frame(self.0));
+            None
+        }
+        fn destroyed(&self, _: ObjectId) {}
+    }
+    with_surface(id, move |surface| {
+        if let Some(surface) = surface {
+            let frame = std::sync::Arc::new(Frame(id, sender.clone()));
+            if surface
+                .send_constructor::<WlCallback>(wl_surface::Request::Frame {}, frame)
+                .is_ok()
+            {
+                surface.commit();
+                return;
+            }
+        }
+        let _ = sender.send(Message::Frame(id));
+    })
 }
 
 pub fn backend() -> Backend {

@@ -1,6 +1,6 @@
 use super::*;
 use iced::{widget::space, Element, Theme};
-use iced_exwlshell::shell::ShellReceiver;
+use iced_exwlshell::{redraw::Scope, shell::ShellReceiver};
 use tokio::sync::watch;
 
 type Snapshot = Option<Arc<Panel>>;
@@ -24,6 +24,9 @@ impl Renderer {
                     return shell::activate(info.window, protocol.clone(), token.clone());
                 }
             }
+        }
+        if let Message::Frame(id) = msg {
+            return shell::next_frame(id, self.sender.clone());
         }
         let Message::Render(next) = msg else {
             let _ = self.sender.send(msg);
@@ -51,8 +54,10 @@ impl Renderer {
                 return Task::none();
             }
             let previous = old.and_then(|p| p.surface());
-            if previous != Some(layout) {
-                if previous.is_some_and(|p| p.margin == layout.margin) {
+            if let Some(p) = previous.filter(|p| {
+                p.size() != layout.size() || p.anchor != layout.anchor || p.margin != layout.margin
+            }) {
+                if p.margin == layout.margin {
                     return Task::done(Message::LayoutChange {
                         id,
                         anchor: layout.anchor,
@@ -61,6 +66,7 @@ impl Renderer {
                 }
                 return layout.resize(Backend::Layer, id);
             }
+            return Task::done(Message::RedrawWindow(id));
         }
         Task::none()
     }
@@ -76,6 +82,9 @@ impl Renderer {
         Subscription::batch([
             self.events.listen().map(Message::Shell),
             iced::event::listen_with(|event, _, id| match event {
+                iced::Event::Window(
+                    window::Event::Resized(_) | window::Event::RedrawRequested(_),
+                ) => None,
                 iced::Event::Window(e) => Some(Message::Window(id, e)),
                 iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                     key, modifiers, ..
@@ -120,6 +129,11 @@ pub fn start(
         if let Err(e) =
             iced_exwlshell::daemon(init, || "shinpi".into(), Renderer::update, Renderer::view)
                 .settings(settings)
+                // Let configure trigger the redraw so we never paint the previous size ahead of it.
+                .redraw_scope(|msg| match msg {
+                    Message::Frame(_) | Message::Window(_, _) | Message::Render(_) => Scope::None,
+                    _ => Scope::All,
+                })
                 .subscription(Renderer::subscription)
                 .theme(Renderer::theme)
                 .style(Renderer::style)
