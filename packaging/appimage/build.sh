@@ -10,6 +10,7 @@ CACHE="$PACK/build/cache"
 DIST="$ROOT/dist"
 mkdir -p "$CACHE" "$DIST"
 
+test -r shared-ci/desktop/excluded-library.sh || { echo "Missing shared desktop CI scripts" >&2; exit 1; }
 ARCH=$(uname -m)
 case "$ARCH" in
     x86_64) ;;
@@ -48,7 +49,7 @@ cp "$ROOT/assets/icon.svg" "$ROOT/assets/logo.webp" "$ROOT/assets/screenshot.web
 ldd "$BIN" | awk '/=>/ { print $3 }' | while read -r lib; do
     [ -f "$lib" ] || continue
     base=$(basename "$lib")
-    if sh "$PACK/excluded-library.sh" "$base"; then continue; fi
+    if sh shared-ci/desktop/excluded-library.sh "$base"; then continue; fi
     cp -L "$lib" "$APPDIR/usr/lib/$base"
 done
 # Slint loads its X11 keyboard support at runtime, so ldd does not see it.

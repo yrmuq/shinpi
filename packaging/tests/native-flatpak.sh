@@ -19,5 +19,5 @@ case "$channel" in
         ;;
     *) exit 1 ;;
 esac
-dbus-run-session -- sh packaging/tests/gui.sh flatpak wayland "$app"
-dbus-run-session -- xvfb-run -a sh packaging/tests/gui.sh flatpak x11 "$app"
+dbus-run-session -- sh shared-ci/desktop/gui.sh flatpak wayland "$app"
+dbus-run-session -- xvfb-run -a sh shared-ci/desktop/gui.sh flatpak x11 "$app"
