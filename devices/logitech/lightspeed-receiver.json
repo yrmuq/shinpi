@@ -1,0 +1,51 @@
+{
+  "manufacturer": "Logitech",
+  "model": "Lightspeed receiver",
+  "type": "Other",
+  "protocol": "HidppMulti",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "046D",
+      "pid": "C539",
+      "usage_page": "FF00",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "046D",
+      "pid": "C547",
+      "usage_page": "FF00",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "046D",
+      "pid": "C543",
+      "usage_page": "FF00",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "046D",
+      "pid": "C54D",
+      "usage_page": "FF00",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "046D",
+      "pid": "C545",
+      "usage_page": "FF00",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "046D",
+      "pid": "C541",
+      "usage_page": "FF00",
+      "usage": "0001"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "manufacturer": "Pulsar",
+  "model": "X2N CrazyLight Mini",
+  "type": "Mouse",
+  "protocol": "Pulsar",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/src/drivers/pulsar_models.h",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "3710",
+      "pid": "5406",
+      "usage_page": "FF02",
+      "usage": "0002",
+      "shared": "Pulsar XS-1 mouse",
+      "identities": [
+        [
+          87,
+          25
+        ],
+        [
+          87,
+          26
+        ],
+        [
+          87,
+          105
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "manufacturer": "Audeze",
+  "model": "Maxwell 2",
+  "type": "Headset",
+  "protocol": "Race",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "3329",
+      "pid": "4B29",
+      "usage_page": "FF13",
+      "usage": "0001"
+    }
+  ]
+}

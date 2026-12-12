@@ -1,7 +1,7 @@
 // Copyright (C) 2026 yrmuq
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use shinpi_tools::{checks, draft, flow, notes, pins, Context, Result};
+use shinpi_tools::{checks, draft, flow, notes, Context, Result};
 use std::io::{self, Read};
 use std::path::Path;
 
@@ -18,7 +18,6 @@ fn run() -> Result<()> {
         ["verify-checksums"] => flow::checksums(&context, true),
         ["dev-needed"] => draft::needed(&context),
         ["draft"] => draft::update(&context),
-        ["pin-tool"] => { pins::update(&context)?; Ok(()) },
         ["check-zsync", path] => checks::zsync(&context, Path::new(path)),
         ["flatpakref"] => checks::flatpakref(&context),
         ["check-readings"] => checks::readings(&stdin()?),
@@ -29,7 +28,7 @@ fn run() -> Result<()> {
             print!("{body}");
             Ok(())
         }
-        _ => Err("Expected prepare, publish, draft, write-checksums, verify-checksums, pin-tool, check-zsync, flatpakref, check-readings or notes".into()),
+        _ => Err("Expected prepare, publish, draft, write-checksums, verify-checksums, check-zsync, flatpakref, check-readings or notes".into()),
     }
 }
 

@@ -110,38 +110,31 @@ export async function releasedFix(finding) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const [mode, directory, expected, output] = process.argv.slice(2);
     const findings = await scanFindings(directory, expected);
-    if (mode === 'rescan') {
-        const [id, name, platform] = output.split(':');
-        if (findings.some(item => item.id === id && item.package === name && item.platform === platform)) {
-            throw new Error(`The proposed update still has ${id} in ${name} (${platform})`);
+    const waivers = await activeWaivers(directory, findings);
+    const checked = [];
+    for (const item of findings) {
+        let fix;
+        try {
+            fix = await releasedFix(item);
+        } catch (error) {
+            checked.push({ ...item, fix: null, error: error.message });
+            continue;
         }
-    } else {
-        const waivers = await activeWaivers(directory, findings);
-        const checked = [];
-        for (const item of findings) {
-            let fix;
-            try {
-                fix = await releasedFix(item);
-            } catch (error) {
-                checked.push({ ...item, fix: null, error: error.message });
-                continue;
-            }
-            checked.push({ ...item, fix, waiver: waivers.get(item) });
-        }
-        const lines = checked.map(item =>
-            `${item.severity} ${item.id} ${item.package} ${item.installed} (${item.platform}, ${item.target}) → ${item.fix ?? item.error ?? 'no applicable released fix'}`);
-        const blocking = checked.filter(item => item.fix && ['HIGH', 'CRITICAL'].includes(item.severity));
-        const exceptions = [...new Set(blocking.filter(item => item.waiver).map(item => item.waiver))];
-        const summary = [lines.join('\n') || 'No vulnerabilities found.', ...exceptions.map(entry =>
-            `Waiver for ${entry.id} (expires ${entry.expired_at}): ${entry.statement.replace(/\s+/g, ' ')}`)].join('\n');
-        console.log(summary);
-        if (process.env.GITHUB_STEP_SUMMARY) {
-            await writeFile(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`, { flag: 'a' });
-        }
-        if (output) await writeFile(output, JSON.stringify(checked));
-        if (checked.some(item => item.error)) throw new Error('The fix verification is incomplete');
-        if (mode === 'release' && blocking.some(item => !item.waiver)) {
-            throw new Error('The release has HIGH/CRITICAL vulnerabilities with released fixes');
-        }
+        checked.push({ ...item, fix, waiver: waivers.get(item) });
+    }
+    const lines = checked.map(item =>
+        `${item.severity} ${item.id} ${item.package} ${item.installed} (${item.platform}, ${item.target}) → ${item.fix ?? item.error ?? 'no applicable released fix'}`);
+    const blocking = checked.filter(item => item.fix && ['HIGH', 'CRITICAL'].includes(item.severity));
+    const exceptions = [...new Set(blocking.filter(item => item.waiver).map(item => item.waiver))];
+    const summary = [lines.join('\n') || 'No vulnerabilities found.', ...exceptions.map(entry =>
+        `Waiver for ${entry.id} (expires ${entry.expired_at}): ${entry.statement.replace(/\s+/g, ' ')}`)].join('\n');
+    console.log(summary);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+        await writeFile(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`, { flag: 'a' });
+    }
+    if (output) await writeFile(output, JSON.stringify(checked));
+    if (checked.some(item => item.error)) throw new Error('The fix verification is incomplete');
+    if (mode === 'release' && blocking.some(item => !item.waiver)) {
+        throw new Error('The release has HIGH/CRITICAL vulnerabilities with released fixes');
     }
 }

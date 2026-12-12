@@ -10,6 +10,7 @@ CACHE="$PACK/build/cache"
 DIST="$ROOT/dist"
 mkdir -p "$CACHE" "$DIST"
 
+test -r shared-ci/desktop/excluded-library.sh || { echo "Missing shared desktop CI scripts" >&2; exit 1; }
 ARCH=$(uname -m)
 case "$ARCH" in
     x86_64) ;;
@@ -48,10 +49,10 @@ cp "$ROOT/assets/icon.svg" "$ROOT/assets/logo.webp" "$ROOT/assets/screenshot.web
 ldd "$BIN" | awk '/=>/ { print $3 }' | while read -r lib; do
     [ -f "$lib" ] || continue
     base=$(basename "$lib")
-    if sh "$PACK/excluded-library.sh" "$base"; then continue; fi
+    if sh shared-ci/desktop/excluded-library.sh "$base"; then continue; fi
     cp -L "$lib" "$APPDIR/usr/lib/$base"
 done
-# Slint loads its X11 keyboard support at runtime, so ldd does not see it.
+# The X11 backend loads its X11 keyboard support at runtime, so ldd does not see it.
 for soname in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
     lib=$(ldconfig -p | awk -v name="$soname" '$1 == name && $0 ~ /x86-64/ {print $NF; exit}')
     if [ ! -f "$lib" ]; then
@@ -73,7 +74,8 @@ chmod +x "$APPDIR/AppRun"
 cp "$ROOT/packaging/io.github.yrmuq.shinpi.desktop" "$APPDIR/shinpi.desktop"
 cp "$APPDIR/shinpi.desktop" "$APPDIR/usr/share/applications/io.github.yrmuq.shinpi.desktop"
 cp "$ROOT/assets/icon.svg" "$APPDIR/shinpi.svg"
-cp "$APPDIR/shinpi.svg" "$APPDIR/.DirIcon"
+rsvg-convert -w 256 -h 256 "$APPDIR/shinpi.svg" -o "$APPDIR/shinpi.png"
+cp "$APPDIR/shinpi.png" "$APPDIR/.DirIcon"
 cp "$APPDIR/shinpi.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/shinpi.svg"
 
 OUT="$DIST/Shinpi-$ARCH.AppImage"

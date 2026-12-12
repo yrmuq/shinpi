@@ -1,0 +1,17 @@
+{
+  "manufacturer": "HyperX",
+  "model": "Pulsefire Haste 2 Mini",
+  "type": "Mouse",
+  "protocol": "Haste",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/src/drivers/hyperx.cpp",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "03F0",
+      "pid": "0DA0",
+      "usage_page": "FF00",
+      "usage": "0001"
+    }
+  ]
+}

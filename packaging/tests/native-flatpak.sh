@@ -19,5 +19,10 @@ case "$channel" in
         ;;
     *) exit 1 ;;
 esac
-dbus-run-session -- sh packaging/tests/gui.sh flatpak wayland "$app"
-dbus-run-session -- xvfb-run -a sh packaging/tests/gui.sh flatpak x11 "$app"
+dbus-run-session -- sh shared-ci/desktop/gui.sh flatpak wayland "$app"
+dbus-run-session -- xvfb-run -a sh shared-ci/desktop/gui.sh flatpak x11 "$app"
+if [ "$channel" = test ]; then
+    sh packaging/tests/install-ci-tools.sh kwin-wayland plasma-desktop papirus-icon-theme strace
+    KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland \
+        dbus-run-session -- sh packaging/tests/plasma-flatpak.sh
+fi

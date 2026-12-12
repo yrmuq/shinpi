@@ -1,0 +1,17 @@
+{
+  "manufacturer": "JBL",
+  "model": "Quantum 360 Wireless",
+  "type": "Headset",
+  "protocol": "Quantum",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "2115",
+      "usage_page": "0001",
+      "usage": "0000",
+      "interface": 5
+    }
+  ]
+}

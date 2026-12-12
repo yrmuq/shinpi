@@ -1,0 +1,17 @@
+{
+  "manufacturer": "Razer",
+  "model": "BlackShark V2 Pro (2020)",
+  "type": "Headset",
+  "protocol": "Avnera",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "1532",
+      "pid": "0528",
+      "usage_page": "FF00",
+      "usage": "0001",
+      "interface": 3
+    }
+  ]
+}

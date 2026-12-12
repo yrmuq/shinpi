@@ -9,6 +9,11 @@ mkdir -p cargo dist
 if [ ! -d vendor ]; then
     cargo vendor --locked vendor | sed 's@directory = ".*"@directory = "/run/build/shinpi/vendor"@' > cargo/config.toml
 fi
+manifest=packaging/flatpak/io.github.yrmuq.shinpi.json
+if [ -n "${FREEDESKTOP_RUNTIME:-}" ]; then
+    jq --arg version "$FREEDESKTOP_RUNTIME" '."runtime-version" = $version' "$manifest" > "$manifest.tmp"
+    mv "$manifest.tmp" "$manifest"
+fi
 runtime=$(jq -er '."runtime-version"' packaging/flatpak/io.github.yrmuq.shinpi.json)
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak install --user --noninteractive --arch="$ARCH" flathub \

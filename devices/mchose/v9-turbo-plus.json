@@ -1,0 +1,17 @@
+{
+  "manufacturer": "MCHOSE",
+  "model": "V9 Turbo+",
+  "type": "Headset",
+  "protocol": "Blk",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/src/drivers/hub_5565_headsets.cpp",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "3837",
+      "pid": "600A",
+      "usage_page": "FF90",
+      "usage": "0001"
+    }
+  ]
+}

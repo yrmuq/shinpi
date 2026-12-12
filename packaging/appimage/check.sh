@@ -1,19 +1,8 @@
 #!/bin/sh
 set -eu
 export APPIMAGE_EXTRACT_AND_RUN=1
-root=$(pwd)
-inspection=$(mktemp -d)
-trap 'find "$inspection" -depth -delete' EXIT
-package="$root/dist/Shinpi-$(uname -m).AppImage"
-(cd "$inspection" && env -u APPIMAGE_EXTRACT_AND_RUN "$package" --appimage-extract >/dev/null)
-find "$inspection/squashfs-root" \( -type f -o -type l \) -name '*.so*' -printf '%f\n' |
-while IFS= read -r library; do
-    if sh packaging/appimage/excluded-library.sh "$library"; then
-        printf 'AppImage contains an excluded library: %s\n' "$library" >&2
-        exit 1
-    fi
-done
 ARCH=$(uname -m)
+file packaging/appimage/build/AppDir/.DirIcon | grep -F "PNG image data, 256 x 256"
 dist/Shinpi-$ARCH.AppImage --help
 dist/Shinpi-$ARCH.AppImage --once | target/debug/shinpi-tools check-readings
 dist/Shinpi-$ARCH.AppImage --print-udev-rules | cmp - packaging/70-shinpi.rules

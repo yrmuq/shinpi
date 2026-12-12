@@ -12,7 +12,9 @@
 
 ---
 
-`shinpi` is a Linux tray application for checking device battery levels in one place. Built with Rust, Slint and FemtoVG, it provides native windows styled for KDE Plasma without a browser engine.
+`shinpi` is a Linux tray application for checking device battery levels in one place. The development build uses Rust, `iced` and `iced_exwlshell` with software rendering. On KDE Plasma Wayland with layer-shell v4 or newer, the tray panel and its history share one layer surface. Settings open in a regular window. On X11 or Wayland without compatible layer-shell support, the desktop may show a taskbar entry for the panel.
+
+After switching to this build, you can remove old shinpi window rules manually in KDE System Settings. shinpi no longer modifies KWin rules.
 
 <p align="center">
   <img src="assets/screenshot.webp" alt="screenshot" width="59%">
@@ -22,12 +24,22 @@
 
 ## Features
 
-- Battery readings through Linux `power_supply`, BlueZ, UPower and selected HID receivers.
+- Battery readings through Linux `power_supply`, BlueZ, UPower, selected HID interfaces and Bluetooth RFCOMM.
 - Manual device selection, custom names and icons, and saved readings for disconnected devices.
 - A tray battery icon showing the lowest device level, with color, monochrome and orientation options.
 - Low-battery notifications with a configurable threshold and shared repeat interval.
 - Optional notification history and adjustable popup width.
 - English and Russian interfaces, automatic language selection, and system, light and dark themes.
+
+---
+
+## Supported Devices
+
+The [device catalog](docs/devices.md) lists models, receivers, connection modes and hardware verification status. Linux can report additional devices through system battery services. Shared receivers use a family name when they cannot identify the exact model.
+
+For supported, paired earbuds, Shinpi uses the advertised Bluetooth service to read separate left, right and case levels when available. This requires BlueZ to allow the profile connection. PlayStation controllers over Bluetooth need full input reports from a game or Steam. Shinpi leaves the input mode unchanged.
+
+After a missed HID response, automatic retries back off for up to five minutes. Use `Refresh` to retry immediately. MCHOSE GLW keyboards are polled every ten minutes to allow sleep. Saved readings remain visible during pauses and do not trigger alerts.
 
 ---
 
@@ -40,19 +52,23 @@
 | Right-click on tray | Open the Refresh, Settings and Quit menu. |
 | Gear icon | Open settings. |
 | Icon theme in General → Appearance | Choose `Colored` or `Monochrome` for the tray battery icon. |
+| Panel position in General → Appearance | Follow the nearest screen edge at the tray click or select a corner or edge midpoint. Automatic placement defaults to the bottom right without usable coordinates. On Wayland without layer-shell the compositor chooses the position. |
 | `Add` | Choose a discovered device to display. |
 | Pencil in Settings | Change a device's name and icon. |
 | Red `×` in Settings | Remove a device from the panel. |
 | Diagnostics in Settings → Devices | View source, access and notification errors in separate cards; close with the top-right `×`. |
 | Open About | Check the latest stable version automatically when enabled; otherwise use `Check for updates` beside the version. Open the release page when an update is available. |
-| Five quick clicks on the About logo | Show or hide Dev. Window dimensions, logo size, resize lock and Dev visibility are saved automatically. |
+| Five quick clicks on the About logo | Show or hide Dev. The default window size is 600 × 650. Window dimensions, logo size, resize lock and Dev visibility are saved automatically. |
 | Lock window resizing in Dev | Prevent manual window resizing (enabled by default). Unlocked settings window dimensions are saved when resized. |
 | Icon sources in Dev | Expand or collapse icon format diagnostics. |
 | Send test notification in Dev | Test the same desktop notification service independently of battery rules, inspect its reply or error, and review why each selected device can or cannot notify. |
 | Automatically check for updates in Dev | Enable or disable checks when opening About (enabled by default); the preference is saved. |
 | Reset in Dev | Restore the default window dimensions, logo size, resize lock and automatic update checks. |
 | Reset at the bottom of General | Restore appearance defaults, including the history limit, and hide Dev; keep selected devices, notification rules and the update-check preference. |
-| Panel width and Recent notifications in General → Appearance | Set the panel width and the number of recent entries to keep. Lowering the limit discards older entries; `0` clears and disables history. |
+| Panel size in General → Appearance | Scale the tray panel and notifications from 75% to 150% in 5% steps. The default is 100%. Existing panel widths are converted to the nearest supported scale using 300 px as the baseline. |
+| Tiles per row in General → Appearance | Choose 3 to 6 columns in Tiles mode (default 3). Each tile is 92 × 92 at 100%. Empty slots keep the full width available for notifications. |
+| Recent notifications in General → Appearance | Set the number of recent entries to keep. Lowering the limit discards older entries; `0` clears and disables history. |
+| Animations in General → Appearance | Select None (default) for instant changes or Tray panel to animate the panel and notification history. On Wayland without layer-shell, the desktop controls window transitions. |
 | Triangle | Toggle notification history. |
 | `×` on a notification | Dismiss the entry. |
 | Pin icon | Keep the panel open when it loses focus. |
@@ -113,7 +129,7 @@ Packages are distributed through GitHub Releases; `shinpi` is not listed on Flat
 
 ### HID Access
 
-System battery sources work through the available kernel interfaces, BlueZ or UPower. Some supported HID receivers also need local device-access rules. If Diagnostics reports a permission error, export and install the rules, then reconnect the device:
+System battery sources work through the available kernel interfaces, BlueZ or UPower. Some supported HID receivers also need local device-access rules. If Diagnostics reports a permission error or you add a newly supported receiver, export the rules from the updated build, install them and reconnect the device. For Flatpak, use `flatpak run io.github.yrmuq.shinpi --print-udev-rules` for the export.
 
 ```sh
 ./Shinpi-x86_64.AppImage --print-udev-rules > 70-shinpi.rules
@@ -132,8 +148,14 @@ The application runs as a regular user. The rules use `uaccess` for the active l
 | Component | Upstream | License | Integration Details |
 | --- | --- | --- | --- |
 | Breeze icons | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Bundled gear and pin icons. |
-| `slint` | [slint-ui/slint](https://github.com/slint-ui/slint) | `GPL-3.0-only` or [alternative terms](https://github.com/slint-ui/slint/blob/master/LICENSE.md) | Native interface with FemtoVG rendering. |
+| `iced` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Interface and window management. |
+| `iced_winit` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Synchronous window resizing on Wayland. |
+| `iced_exwlshell` | [waycrate/exwlshelleventloop](https://github.com/waycrate/exwlshelleventloop) | `MIT` | Wayland tray panel. |
+| `tiny-skia` | [RazrFalcon/tiny-skia](https://github.com/RazrFalcon/tiny-skia) | `BSD-3-Clause` | Software rendering. |
+| `softbuffer` | [rust-windowing/softbuffer](https://github.com/rust-windowing/softbuffer) | `MIT OR Apache-2.0` | Wayland buffers with transparency. |
 | `ksni` | [iovxw/ksni](https://github.com/iovxw/ksni) | `Unlicense` | StatusNotifier tray integration. |
 | `zbus` | [z-galaxy/zbus](https://github.com/z-galaxy/zbus) | `MIT` | Desktop and device D-Bus interfaces. |
 | `hidapi` | [ruabmbua/hidapi-rs](https://github.com/ruabmbua/hidapi-rs) | `BSD-3-Clause` | HID device access. |
 | `resvg` | [linebender/resvg](https://github.com/linebender/resvg) | `Apache-2.0 OR MIT` | Tray icon rasterization. |
+| BatteryHub | [krisgfx9/Wireless-Device-Battery-Monitor](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) | `GPL-3.0-or-later` (upstream README) | Device IDs, protocol research and hardware reports. |
+| `socket2` | [rust-lang/socket2](https://github.com/rust-lang/socket2) | `MIT OR Apache-2.0` | Bluetooth socket access. |

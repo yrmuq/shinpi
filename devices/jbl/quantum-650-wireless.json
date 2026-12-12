@@ -1,0 +1,24 @@
+{
+  "manufacturer": "JBL",
+  "model": "Quantum 650 Wireless",
+  "type": "Headset",
+  "protocol": "Quantum3",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/src/drivers/jbl.cpp",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "2125",
+      "usage_page": "FF12",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "2126",
+      "usage_page": "FF12",
+      "usage": "0001"
+    }
+  ]
+}

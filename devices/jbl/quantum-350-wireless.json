@@ -1,0 +1,17 @@
+{
+  "manufacturer": "JBL",
+  "model": "Quantum 350 Wireless",
+  "type": "Headset",
+  "protocol": "Quantum",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "206B",
+      "usage_page": "0001",
+      "usage": "0000",
+      "interface": 3
+    }
+  ]
+}

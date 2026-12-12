@@ -1,0 +1,38 @@
+{
+  "manufacturer": "8BitDo",
+  "model": "Ultimate 2 Wireless",
+  "type": "Gamepad",
+  "protocol": "EightBitDo",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/README.md",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "2DC8",
+      "pid": "6012",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "Bluetooth",
+      "vid": "2DC8",
+      "pid": "6012",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "USB",
+      "vid": "2DC8",
+      "pid": "310B",
+      "usage_page": "FF7A",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "2DC8",
+      "pid": "310B",
+      "usage_page": "FFA0",
+      "usage": "0001"
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "manufacturer": "8BitDo",
+  "model": "Ultimate 2C Wireless",
+  "type": "Gamepad",
+  "protocol": "EightBitDo",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "2DC8",
+      "pid": "301B",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "USB",
+      "vid": "2DC8",
+      "pid": "301A",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "USB",
+      "vid": "2DC8",
+      "pid": "310A",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "Bluetooth",
+      "vid": "2DC8",
+      "pid": "301B",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "Bluetooth",
+      "vid": "2DC8",
+      "pid": "301A",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "Bluetooth",
+      "vid": "2DC8",
+      "pid": "310A",
+      "usage_page": "0001",
+      "usage": "0005"
+    }
+  ]
+}

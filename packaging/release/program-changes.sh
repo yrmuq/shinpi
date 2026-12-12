@@ -7,7 +7,7 @@ case "$before" in
 esac
 status=0
 git diff --quiet --no-renames "$before" "$after" -- . \
-    ':(exclude)README.md' ':(exclude)VERSION' ':(exclude).trivyignore.yaml' \
+    ':(exclude)README.md' ':(exclude)VERSION' ':(exclude)renovate.json' ':(exclude).trivyignore.yaml' \
     ':(exclude).github/**' ':(exclude)docs/**' ':(exclude)chit/**' ':(exclude)assets/**' || status=$?
 case "$status" in
     0) printf 'false\n' ;;

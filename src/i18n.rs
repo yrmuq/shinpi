@@ -74,17 +74,6 @@ impl Catalog {
         format!("[{code}] {}", self.trf(message, &[&cause.to_string()]))
     }
 
-    pub fn labels(&self) -> Vec<slint::SharedString> {
-        let mut labels = vec![
-            slint::SharedString::default();
-            self.rows.keys().next_back().copied().unwrap_or(0) as usize + 1
-        ];
-        for (id, row) in &self.rows {
-            labels[*id as usize] = row.text.clone().into();
-        }
-        labels
-    }
-
     pub fn reading(&self, reading: &crate::device::Reading) -> String {
         if reading.charging && reading.percentage().is_none() {
             return self.tr("Charging");

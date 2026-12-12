@@ -4,31 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { weeklySource } from '../packaging/release/weekly.mjs';
 import { matchedWaivers, scanFindings } from '../packaging/security/report.mjs';
-import { compatibleUpdate } from '../packaging/dependencies/auto-merge.mjs';
-
-test('automated Cargo upgrades reject major and incompatible pre-1.0 updates', () => {
-    assert.equal(compatibleUpdate('1.2.3', '1.3.0'), true);
-    assert.equal(compatibleUpdate('0.2.3', '0.2.4'), true);
-    assert.equal(compatibleUpdate('1.2.3', '2.0.0'), false);
-    assert.equal(compatibleUpdate('0.2.3', '0.3.0'), false);
-    assert.equal(compatibleUpdate('1.2.3', '1.2.2'), false);
-});
-
-test('a late run excludes arrivals after Friday 20:00 Moscow and returns the exact snapshot for the release diff', () => {
-    const older = 'a'.repeat(40), included = 'b'.repeat(40), later = 'c'.repeat(40);
-    const activity = [
-        { after: later, timestamp: '2026-12-04T17:00:01Z' },
-        { after: included, timestamp: '2026-12-04T17:00:00Z' },
-        { after: older, timestamp: '2026-11-27T16:30:00Z' },
-    ];
-    assert.deepEqual(weeklySource('2026-12-05T02:25:00Z', activity, later),
-        { cutoff: '2026-12-04', source: included });
-    assert.deepEqual(weeklySource('2026-12-18T17:15:00Z', activity, later),
-        { cutoff: '2026-12-18', source: later });
-    assert.throws(() => weeklySource('2026-12-05T02:25:00Z', activity, older), /does not yet match/);
-});
 
 test('a report must cover the selected commit and include the Cargo package target', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'shinpi-trivy-report-'));
@@ -68,7 +44,7 @@ test('only exact native Trivy matches waive a finding', () => {
 });
 
 test('native Trivy matches the policy scope and keeps the original finding visible',
-    { skip: process.env.SHINPI_TEST_TRIVY !== 'true' }, async () => {
+    { skip: process.env.TEST_NATIVE_TRIVY !== 'true' }, async () => {
         const directory = await mkdtemp(join(tmpdir(), 'shinpi-native-waiver-'));
         try {
             const vulnerability = { VulnerabilityID: 'TEST-1', PkgName: 'crate',

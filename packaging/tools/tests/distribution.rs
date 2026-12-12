@@ -50,7 +50,7 @@ impl Fixture {
         fixture.write("runs.json", r#"{"workflow_runs":[]}"#);
         fixture.write(
             "jobs.json",
-            r#"{"jobs":[{"name":"publish","conclusion":"success"}]}"#,
+            r#"{"jobs":[{"name":"dev / publish","conclusion":"success"}]}"#,
         );
         fixture.write(
             "release.json",
@@ -82,7 +82,6 @@ impl Fixture {
             .env("GITHUB_REPOSITORY", "owner/repo")
             .env("GITHUB_SHA", "a".repeat(40))
             .env("GITHUB_OUTPUT", self.root.join("output"))
-            .env("RELEASE_CUTOFF", "2026-12-11")
             .env("INCLUDE_FLATPAK", "false");
         command
     }
@@ -157,6 +156,7 @@ impl Fixture {
         fixture.git(&["push", "origin", "main"]);
         fixture.git(&["checkout", "-b", "dev"]);
         fixture.write(".github/workflows/feature.yml", "feature\n");
+        fixture.write("renovate.json", "{}\n");
         fixture.commit("Fix device selection");
         fixture.git(&["push", "origin", "dev"]);
         fixture.git(&["checkout", "main"]);
@@ -302,35 +302,44 @@ fn a_direct_main_update_waits_for_weekly_publication() {
 }
 
 #[test]
-fn weekly_release_reuses_cutoff_and_does_not_ship_later_commits() {
+fn weekly_release_checks_current_head_and_reuses_reservations() {
     let fixture = Fixture::repository();
     let before = base_stable(&fixture);
-    fixture.git(&["tag", "release-week/2026-12-04/v0.1.2"]);
-    fixture.write("src/main.rs", "fn main() { println!(\"at cutoff\"); }\n");
+    fixture.git(&["tag", "v0.1.2"]);
+    fixture.write("src/main.rs", "fn main() { println!(\"ready\"); }\n");
     fixture.commit("Fix a dependency");
-    let cutoff = fixture.git(&["rev-parse", "HEAD"]);
-    fixture.write("src/main.rs", "fn main() { println!(\"after cutoff\"); }\n");
-    fixture.commit("Fix a later dependency");
-    let later = fixture.git(&["rev-parse", "HEAD"]);
+    let source = fixture.git(&["rev-parse", "HEAD"]);
     fixture.git(&["push", "origin", "main"]);
-    fixture.run(&["prepare", "weekly", &cutoff, &before]);
+    fixture.fails(
+        &["prepare", "weekly", &before, ""],
+        "not the current main HEAD",
+    );
+    fixture.run(&["prepare", "weekly", &source, &before]);
     let release = fixture.git(&["rev-parse", "HEAD"]);
     assert!(fixture.read("output").contains("version=0.1.3"));
-    fixture.run(&["prepare", "weekly", &cutoff, &before]);
+    fixture.run(&["prepare", "weekly", &source, &before]);
     assert_eq!(fixture.git(&["rev-parse", "HEAD"]), release);
     stable_assets(&fixture);
-    fixture.run(&["publish", "weekly", "0.1.3", &cutoff, &release]);
+    fixture.run(&["publish", "weekly", "0.1.3", &source, &release]);
     assert_eq!(fixture.git(&["rev-parse", "v0.1.3"]), release);
-    assert!(fixture
-        .git(&["show", "v0.1.3:src/main.rs"])
-        .contains("at cutoff"));
-    fixture.git(&["merge-base", "--is-ancestor", &later, "origin/main"]);
-    assert!(fixture
-        .git(&["show", "origin/main:src/main.rs"])
-        .contains("after cutoff"));
     assert_eq!(fixture.git(&["show", "origin/main:VERSION"]), "0.1.3");
-    fixture.run(&["prepare", "weekly", &cutoff, &before]);
+    fixture.run(&["prepare", "weekly", &source, &before]);
     assert!(fixture.read("output").ends_with("ready=false\n"));
+}
+
+#[test]
+fn explicit_major_resets_minor_and_patch() {
+    let fixture = Fixture::repository();
+    let before = base_stable(&fixture);
+    fixture.git(&["checkout", "dev"]);
+    fixture.write("src/main.rs", "fn main() { println!(\"new\"); }\n");
+    fixture.commit("Add new interface");
+    fixture.git(&["checkout", "main"]);
+    fixture.git(&["merge", "--no-ff", "dev", "-m", "Merge branch 'dev'"]);
+    let source = fixture.git(&["rev-parse", "HEAD"]);
+    fixture.git(&["push", "origin", "main"]);
+    fixture.run(&["prepare", "major", &source, &before]);
+    assert_eq!(fixture.read("VERSION"), "1.0.0\n");
 }
 
 #[test]
@@ -370,7 +379,7 @@ fn bump_validates_both_files_before_writing() {
 fn publication_rejects_a_commit_outside_the_reservation() {
     let fixture = Fixture::repository();
     let source = fixture.git(&["rev-parse", "HEAD"]);
-    fixture.git(&["tag", "release-week/2026-12-11/v0.1.0"]);
+    fixture.git(&["tag", &format!("release-source/weekly/{source}/v0.1.0")]);
     fixture.fails(
         &["publish", "weekly", "0.1.0", &source, &"a".repeat(40)],
         "does not match the reserved stable release",
@@ -518,60 +527,6 @@ fn zsync_detects_replaced_image_even_with_same_size() {
         &["check-zsync", "image.AppImage"],
         "filename or size mismatch",
     );
-}
-
-fn pin_fixture() -> Fixture {
-    let fixture = Fixture::new();
-    fixture.write("tool-asset", "official tool asset");
-    let output = Command::new("sha256sum")
-        .arg(fixture.root.join("tool-asset"))
-        .output()
-        .unwrap();
-    let digest = std::str::from_utf8(&output.stdout)
-        .unwrap()
-        .split_whitespace()
-        .next()
-        .unwrap();
-    let url = "https://github.com/AppImage/appimagetool/releases/download/next/appimagetool-x86_64.AppImage";
-    fixture.write("tool-release.json", &json!({"assets":[{"name":"appimagetool-x86_64.AppImage","browser_download_url":url,"digest":format!("sha256:{digest}")}]}).to_string());
-    fixture.write(
-        "packaging/appimage/build.sh",
-        &format!("TOOL_URL=\"old\"\nTOOL_SHA=\"{}\"\n", "a".repeat(64)),
-    );
-    fixture
-}
-
-#[test]
-fn tool_pin_and_checksum_update_together() {
-    let fixture = pin_fixture();
-    fixture.run(&["pin-tool"]);
-    let text = fixture.read("packaging/appimage/build.sh");
-    assert!(text
-        .contains("TOOL_URL=\"https://github.com/AppImage/appimagetool/releases/download/next/"));
-    assert!(!text.contains(&"a".repeat(64)));
-    assert!(!fixture
-        .root
-        .join("packaging/appimage/appimagetool.pin-download")
-        .exists());
-    fixture.run(&["pin-tool"]);
-    assert_eq!(fixture.read("packaging/appimage/build.sh"), text);
-}
-
-#[test]
-fn corrupt_download_or_unexpected_url_never_changes_pin() {
-    let fixture = pin_fixture();
-    let initial = fixture.read("packaging/appimage/build.sh");
-    fixture.write("tool-asset", "corrupt");
-    fixture.fails(&["pin-tool"], "checksum does not match");
-    assert_eq!(fixture.read("packaging/appimage/build.sh"), initial);
-    fixture.write(
-        "tool-release.json",
-        &fixture
-            .read("tool-release.json")
-            .replace("https://github.com/", "https://example.invalid/"),
-    );
-    fixture.fails(&["pin-tool"], "Unexpected appimagetool download URL");
-    assert_eq!(fixture.read("packaging/appimage/build.sh"), initial);
 }
 
 #[test]

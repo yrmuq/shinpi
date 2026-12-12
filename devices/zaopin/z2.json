@@ -1,0 +1,27 @@
+{
+  "manufacturer": "ZAOPIN",
+  "model": "Z2",
+  "type": "Mouse",
+  "protocol": "Zaopin",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F524",
+      "usage_page": "FF02",
+      "usage": "0002",
+      "shared": "CompX mouse",
+      "identities": [
+        [
+          7,
+          2
+        ],
+        [
+          7,
+          11
+        ]
+      ]
+    }
+  ]
+}

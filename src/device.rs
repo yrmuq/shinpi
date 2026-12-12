@@ -203,7 +203,7 @@ fn usb_hid_key(id: &str) -> Option<(String, u32)> {
     Some((key, instance?))
 }
 
-#[derive(Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Scan {
     pub devices: Vec<Device>,
     pub warnings: Vec<String>,

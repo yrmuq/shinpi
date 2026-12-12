@@ -7,6 +7,66 @@ ui/icons/configure.svg and ui/icons/window-pin.svg are KDE Breeze icons,
 Copyright (C) 2014 Uri Herrera and others, LGPL-3.0-or-later.
 See ui/icons/COPYING.
 
-The battery acquisition code is independently implemented against Linux
-power_supply, BlueZ Battery1, UPower Device and device wire protocols.
-No third-party battery application source code is incorporated.
+Device compatibility research
+Shinpi's Rust battery readers are independently implemented. The HID and
+Bluetooth profiles and tests use device identifiers, protocol descriptions
+and hardware measurements documented by krisgfx9 and the BatteryHub
+contributors (Wireless Device Battery Monitor), revision
+1f964ae12d515db57d58ed150707927ab30bf7b9, reviewed 2026-12-12.
+https://github.com/krisgfx9/Wireless-Device-Battery-Monitor
+The upstream README specifies GPL-3.0-or-later. Some package metadata
+specifies GPL-3.0-only. No BatteryHub application source or binary is bundled.
+See devices/README.md for the protocol references and docs/devices.md for
+per-profile hardware evidence.
+
+Captured reports include the Zaopin Z2 Mini receiver and Audeze Maxwell
+for Xbox measurements documented by BatteryHub contributors and Galaxy
+Buds+ telemetry documented by GalaxyBudsClient contributors.
+https://github.com/timschneeb/GalaxyBudsClient
+
+softbuffer 0.4.8 (MIT)
+https://github.com/rust-windowing/softbuffer
+Shinpi uses ARGB8888 for Wayland buffer creation and resizing.
+
+Copyright 2022 Kirill Chibisov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+iced_winit 0.14.1
+https://github.com/iced-rs/iced
+Shinpi handles the physical size returned by synchronous window resize requests.
+
+Copyright 2019 Héctor Ramón, Iced contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

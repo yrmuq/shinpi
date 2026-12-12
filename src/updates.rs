@@ -17,7 +17,7 @@ impl Status {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     Request,
     Http(u16),

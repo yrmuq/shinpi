@@ -1,0 +1,17 @@
+{
+  "manufacturer": "JBL",
+  "model": "Quantum 610 Wireless",
+  "type": "Headset",
+  "protocol": "Quantum",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "205C",
+      "usage_page": "FF13",
+      "usage": "0001",
+      "interface": 5
+    }
+  ]
+}

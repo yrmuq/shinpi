@@ -1,0 +1,18 @@
+{
+  "manufacturer": "ZAOPIN",
+  "model": "Z2 Mini",
+  "type": "Mouse",
+  "protocol": "Zaopin",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/docs/zaopin_8k_receiver.md",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F527",
+      "usage_page": "FF02",
+      "usage": "0002",
+      "shared": "CompX mouse"
+    }
+  ]
+}

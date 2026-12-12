@@ -1,0 +1,17 @@
+{
+  "manufacturer": "Logitech",
+  "model": "G305",
+  "type": "Mouse",
+  "protocol": "Hidpp",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "046D",
+      "pid": "C53F",
+      "usage_page": "FF00",
+      "usage": "0001",
+      "shared": "Logitech G304 / G305"
+    }
+  ]
+}

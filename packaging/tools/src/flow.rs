@@ -148,14 +148,6 @@ fn stable_tag(context: &Context, records: &[(String, bool, bool)]) -> Result<Opt
     Ok(Some(tag.to_owned()))
 }
 
-fn weekly_cutoff() -> Result<String> {
-    let cutoff = std::env::var("RELEASE_CUTOFF")?;
-    if !Regex::new(r"^\d{4}-\d{2}-\d{2}$")?.is_match(&cutoff) {
-        return Err("Invalid Friday release cutoff".into());
-    }
-    Ok(cutoff)
-}
-
 fn fetch_release_refs(context: &Context) -> Result<()> {
     context.git(&[
         "fetch",
@@ -168,8 +160,7 @@ fn fetch_release_refs(context: &Context) -> Result<()> {
 
 fn reservation_prefix(mode: &str, source: &str) -> Result<String> {
     match mode {
-        "feature" => Ok(format!("release-source/{source}")),
-        "weekly" => Ok(format!("release-week/{}", weekly_cutoff()?)),
+        "feature" | "major" | "weekly" => Ok(format!("release-source/{mode}/{source}")),
         _ => Err("Unknown stable release mode".into()),
     }
 }
@@ -184,15 +175,15 @@ pub fn prepare(context: &Context, mode: &str, source: &str, before: &str) -> Res
     }
     fetch_release_refs(context)?;
     configure_identity(context)?;
-    if !ancestor(context, source, MAIN)? {
-        return Err("Release source is outside the main branch".into());
-    }
     let prefix = reservation_prefix(mode, source)?;
     let completed = format!("release-complete/{prefix}");
     if !context.git(&["tag", "--list", &completed])?.is_empty() {
         return output(&[("ready", "false")]);
     }
 
+    if context.git(&["rev-parse", MAIN])? != source {
+        return Err("Release source is not the current main HEAD".into());
+    }
     let reservations = context.git(&["tag", "--list", &format!("{prefix}/v*")])?;
     if let Some(reserved) = reservations.lines().next() {
         if reservations.lines().count() != 1 {
@@ -216,7 +207,7 @@ pub fn prepare(context: &Context, mode: &str, source: &str, before: &str) -> Res
     }
 
     context.git(&["checkout", "--detach", source])?;
-    if mode == "feature" {
+    if mode != "weekly" {
         let parents = context.git(&["rev-list", "--parents", "-n", "1", "HEAD"])?;
         if parents.split_whitespace().count() != 3
             || context.git(&["log", "-1", "--format=%s"])? != "Merge branch 'dev'"
@@ -272,6 +263,8 @@ pub fn prepare(context: &Context, mode: &str, source: &str, before: &str) -> Res
             "{major}.{minor}.{}",
             patch.checked_add(1).ok_or("Version overflow")?
         )
+    } else if mode == "major" {
+        format!("{}.0.0", major.checked_add(1).ok_or("Version overflow")?)
     } else {
         format!(
             "{major}.{}.0",
@@ -367,7 +360,7 @@ fn update_main_version(context: &Context, commit: &str, value: &str) -> Result<(
         if context.git(&["rev-parse", "HEAD"])? == source {
             context.git(&["merge", "--ff-only", commit])?;
         } else {
-            // Keep commits that landed after the cutoff out of the published tag.
+            // Keep commits that landed during the build out of the published tag.
             bump(context, value)?;
             let mut add = vec!["add"];
             add.extend(VERSION_FILES);

@@ -1,0 +1,23 @@
+{
+  "manufacturer": "VXE",
+  "model": "Dragonfly R1 SE+",
+  "type": "Mouse",
+  "protocol": "Compx",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "373B",
+      "pid": "1085",
+      "usage_page": "FF02",
+      "usage": "0002"
+    },
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F58F",
+      "usage_page": "FF02",
+      "usage": "0002"
+    }
+  ]
+}

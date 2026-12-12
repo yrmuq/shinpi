@@ -1,0 +1,16 @@
+{
+  "manufacturer": "SteelSeries",
+  "model": "Arctis 7X",
+  "type": "Headset",
+  "protocol": "Arctis1",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "1038",
+      "pid": "12D7",
+      "usage_page": "FF43",
+      "usage": "0202"
+    }
+  ]
+}

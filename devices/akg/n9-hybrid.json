@@ -1,0 +1,17 @@
+{
+  "manufacturer": "AKG",
+  "model": "N9 Hybrid",
+  "type": "Headset",
+  "protocol": "Race",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/src/drivers/akg.cpp",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "20D9",
+      "usage_page": "FF13",
+      "usage": "0001"
+    }
+  ]
+}

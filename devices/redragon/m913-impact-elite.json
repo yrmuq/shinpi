@@ -1,0 +1,25 @@
+{
+  "manufacturer": "Redragon",
+  "model": "M913 Impact Elite",
+  "type": "Mouse",
+  "protocol": "Compx",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F5D5",
+      "usage_page": "FF02",
+      "usage": "0002",
+      "shared": "CompX mouse"
+    },
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F55E",
+      "usage_page": "FF02",
+      "usage": "0002",
+      "shared": "CompX mouse"
+    }
+  ]
+}

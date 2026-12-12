@@ -1,0 +1,44 @@
+{
+  "manufacturer": "Sony",
+  "model": "DualShock 4",
+  "type": "Gamepad",
+  "protocol": "Ds4",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "054C",
+      "pid": "05C4",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "USB",
+      "vid": "054C",
+      "pid": "09CC",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "Bluetooth",
+      "vid": "054C",
+      "pid": "05C4",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "Bluetooth",
+      "vid": "054C",
+      "pid": "09CC",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "USB",
+      "vid": "054C",
+      "pid": "0BA0",
+      "usage_page": "0001",
+      "usage": "0005"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "manufacturer": "MCHOSE",
+  "model": "V9 PRO",
+  "type": "Headset",
+  "protocol": "Blk",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/src/drivers/mchose_v9pro.cpp",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "291D",
+      "pid": "385D",
+      "usage_page": "FF90",
+      "usage": "0001",
+      "shared": "MCHOSE wireless headset"
+    }
+  ]
+}

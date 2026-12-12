@@ -1,0 +1,16 @@
+{
+  "manufacturer": "Corsair",
+  "model": "Sabre V2 Pro Ultralight Wireless",
+  "type": "Mouse",
+  "protocol": "Compx",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "1B1C",
+      "pid": "2B2A",
+      "usage_page": "FF02",
+      "usage": "0002"
+    }
+  ]
+}

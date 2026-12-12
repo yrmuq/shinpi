@@ -1,0 +1,24 @@
+{
+  "manufacturer": "MCHOSE",
+  "model": "X9",
+  "type": "Headset",
+  "protocol": "Blk",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "291D",
+      "pid": "385D",
+      "usage_page": "FF90",
+      "usage": "0001",
+      "shared": "MCHOSE wireless headset"
+    },
+    {
+      "bus": "USB",
+      "vid": "3837",
+      "pid": "6045",
+      "usage_page": "FF90",
+      "usage": "0001"
+    }
+  ]
+}
