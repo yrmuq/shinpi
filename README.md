@@ -12,7 +12,9 @@
 
 ---
 
-`shinpi` is a Linux tray application for checking device battery levels in one place. Built with Rust, Slint and FemtoVG, it provides native windows styled for KDE Plasma without a browser engine.
+`shinpi` is a Linux tray application for checking device battery levels in one place. The development build uses Rust, `iced` and `iced_exwlshell` with software rendering. On KDE Plasma Wayland with layer-shell v4 or newer, the tray panel and its history share one layer surface. Settings open in a regular window. On X11 or Wayland without compatible layer-shell support, the desktop may show a taskbar entry for the panel.
+
+After switching to this build, you can remove old shinpi window rules manually in KDE System Settings. shinpi no longer modifies KWin rules.
 
 <p align="center">
   <img src="assets/screenshot.webp" alt="screenshot" width="59%">
@@ -40,6 +42,7 @@
 | Right-click on tray | Open the Refresh, Settings and Quit menu. |
 | Gear icon | Open settings. |
 | Icon theme in General → Appearance | Choose `Colored` or `Monochrome` for the tray battery icon. |
+| Panel position in General → Appearance | Follow the nearest screen edge at the tray click or select a corner or edge midpoint. Automatic placement defaults to the bottom right without usable coordinates. On Wayland without layer-shell the compositor chooses the position. |
 | `Add` | Choose a discovered device to display. |
 | Pencil in Settings | Change a device's name and icon. |
 | Red `×` in Settings | Remove a device from the panel. |
@@ -132,7 +135,9 @@ The application runs as a regular user. The rules use `uaccess` for the active l
 | Component | Upstream | License | Integration Details |
 | --- | --- | --- | --- |
 | Breeze icons | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Bundled gear and pin icons. |
-| `slint` | [slint-ui/slint](https://github.com/slint-ui/slint) | `GPL-3.0-only` or [alternative terms](https://github.com/slint-ui/slint/blob/master/LICENSE.md) | Native interface with FemtoVG rendering. |
+| `iced` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Interface and window management. |
+| `iced_exwlshell` | [waycrate/exwlshelleventloop](https://github.com/waycrate/exwlshelleventloop) | `MIT` | Wayland tray panel. |
+| `tiny-skia` | [RazrFalcon/tiny-skia](https://github.com/RazrFalcon/tiny-skia) | `BSD-3-Clause` | Software rendering. |
 | `ksni` | [iovxw/ksni](https://github.com/iovxw/ksni) | `Unlicense` | StatusNotifier tray integration. |
 | `zbus` | [z-galaxy/zbus](https://github.com/z-galaxy/zbus) | `MIT` | Desktop and device D-Bus interfaces. |
 | `hidapi` | [ruabmbua/hidapi-rs](https://github.com/ruabmbua/hidapi-rs) | `BSD-3-Clause` | HID device access. |

@@ -58,7 +58,8 @@ mod tests {
     #[test]
     fn table_uses_readme_upstream_links_and_integration_details() {
         let rows = parts();
-        assert_eq!(rows.len(), 6);
+        assert_eq!(rows.len(), 8);
+        assert!(rows.iter().any(|row| row.name == "iced_exwlshell"));
         assert_eq!(rows[0].name, "Breeze icons");
         assert_eq!(rows[0].upstream, "KDE/breeze-icons");
         assert_eq!(rows[0].url, "https://github.com/KDE/breeze-icons");

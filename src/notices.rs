@@ -20,6 +20,11 @@ pub struct Note {
 }
 
 impl Note {
+    pub fn progress(&self) -> f32 {
+        self.dismissed_at.map_or(0., |t| {
+            (t.elapsed().as_secs_f32() / DISMISS_DELAY.as_secs_f32()).min(1.)
+        })
+    }
     pub fn closing(&self) -> bool {
         self.dismissed_at.is_some()
     }

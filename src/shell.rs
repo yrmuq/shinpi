@@ -1,0 +1,343 @@
+use crate::{config::Config, Message};
+use iced::{window, Point, Size, Task};
+use iced_exwlshell::reexport::{Anchor, LayerSize, Margin, NewLayerShellSettings, OutputOption};
+use wayland_client::{
+    globals::registry_queue_init, protocol::wl_registry, Connection, Dispatch, QueueHandle,
+};
+use x11rb::{connection::Connection as _, protocol::randr::ConnectionExt as _};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    Layer,
+    Wayland,
+    X11,
+}
+
+struct Registry;
+impl Dispatch<wl_registry::WlRegistry, wayland_client::globals::GlobalListContents> for Registry {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &wayland_client::globals::GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+pub fn backend() -> Backend {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("WAYLAND_SOCKET").is_none()
+    {
+        return Backend::X11;
+    }
+    // A registry probe must not consume an inherited one-shot socket.
+    if std::env::var_os("WAYLAND_SOCKET").is_none() {
+        if let Ok(conn) = Connection::connect_to_env() {
+            if let Ok((globals, _)) = registry_queue_init::<Registry>(&conn) {
+                if globals.contents().with_list(|list| {
+                    list.iter()
+                        .any(|g| g.interface == "zwlr_layer_shell_v1" && g.version >= 4)
+                }) {
+                    return Backend::Layer;
+                }
+            }
+        }
+    }
+    Backend::Wayland
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
+    pub id: u32,
+    pub origin: (i32, i32),
+    pub size: (i32, i32),
+}
+
+impl Screen {
+    fn contains(&self, (x, y): (i32, i32)) -> bool {
+        x >= self.origin.0
+            && y >= self.origin.1
+            && x < self.origin.0.saturating_add(self.size.0)
+            && y < self.origin.1.saturating_add(self.size.1)
+    }
+}
+
+pub fn x11_screens() -> Vec<Screen> {
+    let Ok((conn, index)) = x11rb::connect(None) else {
+        return vec![];
+    };
+    let root = &conn.setup().roots[index];
+    if let Some(reply) = conn
+        .randr_get_monitors(root.root, true)
+        .ok()
+        .and_then(|c| c.reply().ok())
+    {
+        if !reply.monitors.is_empty() {
+            return reply
+                .monitors
+                .iter()
+                .map(|m| Screen {
+                    id: m.name,
+                    origin: (m.x.into(), m.y.into()),
+                    size: (m.width.into(), m.height.into()),
+                })
+                .collect();
+        }
+    }
+    vec![Screen {
+        id: 0,
+        origin: (0, 0),
+        size: (root.width_in_pixels.into(), root.height_in_pixels.into()),
+    }]
+}
+
+pub const POSITIONS: [&str; 9] = [
+    "Automatic",
+    "Top left",
+    "Top center",
+    "Top right",
+    "Left center",
+    "Right center",
+    "Bottom left",
+    "Bottom center",
+    "Bottom right",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Layout {
+    pub width: u32,
+    pub devices: u32,
+    pub history: u32,
+    pub anchor: Anchor,
+    pub margin: Margin,
+    pub output: Option<u32>,
+    pub point: Point,
+}
+
+impl Layout {
+    pub fn height(self) -> u32 {
+        self.devices + self.history
+    }
+    pub fn size(self) -> Size {
+        Size::new(self.width as f32, self.height() as f32)
+    }
+    pub fn layer_size(self) -> LayerSize {
+        LayerSize::px(self.width, self.height())
+    }
+    pub fn open_layer(self, id: window::Id) -> Task<Message> {
+        let settings = NewLayerShellSettings {
+            size: self.layer_size(),
+            anchor: self.anchor,
+            margin: Some(self.margin),
+            exclusive_zone: Some(0),
+            output_option: self
+                .output
+                .map(OutputOption::GlobalName)
+                .unwrap_or_default(),
+            namespace: Some("shinpi-devices".into()),
+            ..Default::default()
+        };
+        Task::done(Message::NewLayerShell { id, settings })
+    }
+    pub fn open(self, backend: Backend) -> (window::Id, Task<Message>) {
+        let x11 = backend == Backend::X11;
+        let (id, task) = window::open(window::Settings {
+            size: self.size(),
+            decorations: false,
+            resizable: false,
+            transparent: true,
+            position: if x11 {
+                window::Position::Specific(self.point)
+            } else {
+                window::Position::Default
+            },
+            level: window::Level::AlwaysOnTop,
+            platform_specific: window::settings::PlatformSpecific {
+                override_redirect: x11,
+                application_id: "shinpi-devices".into(),
+            },
+            ..Default::default()
+        });
+        (id, task.map(Message::Mapped))
+    }
+    pub fn resize(self, backend: Backend, id: window::Id) -> Task<Message> {
+        match backend {
+            Backend::Layer => Task::batch([
+                Task::done(Message::LayoutChange {
+                    id,
+                    anchor: self.anchor,
+                    size: self.layer_size(),
+                }),
+                Task::done(Message::MarginChange {
+                    id,
+                    margin: self.margin,
+                }),
+            ]),
+            Backend::X11 => Task::batch([
+                window::resize(id, self.size()),
+                window::move_to(id, self.point),
+            ]),
+            Backend::Wayland => window::resize(id, self.size()),
+        }
+    }
+}
+
+pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> Layout {
+    let hit = click
+        .filter(|p| *p != (0, 0))
+        .and_then(|p| screens.iter().find(|m| m.contains(p)).map(|m| (*m, p)));
+    let screen = hit
+        .map(|(m, _)| m)
+        .or_else(|| screens.first().copied())
+        .unwrap_or(Screen {
+            id: 0,
+            origin: (0, 0),
+            size: (1920, 1080),
+        });
+    let (w, h) = screen.size;
+    let width = cfg.panel_width.min((w - 16).max(1) as u32);
+    let columns = ((width.saturating_sub(10) / 94).clamp(1, 3)) as usize;
+    let rows = cfg.devices.len();
+    let content = if cfg.tiles {
+        (rows.div_ceil(columns) * 98).saturating_sub(6)
+    } else {
+        rows * 46
+    };
+    let devices = (52 + content.clamp(88, 420) as u32).min((h - 24).max(1) as u32);
+    let history = if cfg.history_hidden || cfg.history.is_empty() {
+        0
+    } else {
+        (16 + cfg.history.len() as u32 * 72)
+            .min(360)
+            .min((h - 24 - devices as i32).max(0) as u32)
+    };
+    let height = devices + history;
+    let right = (w - width as i32 - 8).max(8);
+    let bottom = (h - height as i32 - 8).max(8);
+    let mut anchor = match cfg.panel_position {
+        1 => Anchor::Top | Anchor::Left,
+        2 => Anchor::Top,
+        3 => Anchor::Top | Anchor::Right,
+        4 => Anchor::Left,
+        5 => Anchor::Right,
+        6 => Anchor::Bottom | Anchor::Left,
+        7 => Anchor::Bottom,
+        _ => Anchor::Bottom | Anchor::Right,
+    };
+    let mut margin = Margin {
+        top: 8,
+        bottom: 8,
+        left: 8,
+        right: 8,
+    };
+    let mut x = if anchor.contains(Anchor::Left) {
+        8
+    } else if anchor.contains(Anchor::Right) {
+        right
+    } else {
+        (right + 8) / 2
+    };
+    let mut y = if anchor.contains(Anchor::Top) {
+        8
+    } else if anchor.contains(Anchor::Bottom) {
+        bottom
+    } else {
+        (bottom + 8) / 2
+    };
+    if let Some((m, (cx, cy))) = hit.filter(|_| cfg.panel_position == 0) {
+        let (px, py) = (cx - m.origin.0, cy - m.origin.1);
+        if px.min(w - px) < py.min(h - py) {
+            let left = px < w / 2;
+            let top = py < h / 2;
+            anchor = (if top { Anchor::Top } else { Anchor::Bottom })
+                | if left { Anchor::Left } else { Anchor::Right };
+            let offset = if top { 0 } else { history as i32 };
+            y = (py - devices as i32 / 2 - offset).clamp(8, bottom);
+            if top {
+                margin.top = y;
+            } else {
+                margin.bottom = h - y - height as i32;
+            }
+            x = if left {
+                (px * 2 + 8).min(right)
+            } else {
+                (right - 2 * (w - px)).max(8)
+            };
+        } else {
+            let top = py < h / 2;
+            anchor = Anchor::Left | if top { Anchor::Top } else { Anchor::Bottom };
+            x = (px - width as i32 / 2).clamp(8, right);
+            margin.left = x;
+            y = if top {
+                (py * 2 + 8).min(bottom)
+            } else {
+                (bottom - 2 * (h - py)).max(8)
+            };
+        }
+    }
+    Layout {
+        width,
+        devices,
+        history,
+        anchor,
+        margin,
+        output: hit.map(|(m, _)| m.id),
+        point: Point::new((screen.origin.0 + x) as f32, (screen.origin.1 + y) as f32),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn edges_and_negative_monitor_coordinates() {
+        let m = Screen {
+            id: 7,
+            origin: (-1280, 0),
+            size: (1280, 800),
+        };
+        for (x, y, side) in [
+            (-120, 795, Anchor::Bottom),
+            (-900, 2, Anchor::Top),
+            (-1276, 300, Anchor::Left),
+            (-3, 500, Anchor::Right),
+        ] {
+            let l = layout(&Config::default(), &[m], Some((x, y)));
+            assert_eq!(l.output, Some(7));
+            assert!(l.anchor.contains(side));
+            assert!((-1272.0..=-308.0).contains(&l.point.x));
+            assert!((8.0..=652.0).contains(&l.point.y));
+        }
+    }
+    #[test]
+    fn unavailable_coordinates_default_to_bottom_right() {
+        for click in [None, Some((0, 0)), Some((-1, -1))] {
+            let screen = Screen {
+                id: 5,
+                origin: (0, 0),
+                size: (1920, 1080),
+            };
+            let panel = layout(&Config::default(), &[screen], click);
+            assert_eq!(panel.anchor, Anchor::Bottom | Anchor::Right);
+            assert_eq!(panel.output, None);
+        }
+    }
+
+    #[test]
+    fn manual_anchor_overrides_tray_and_history_grows_inward() {
+        let mut cfg = Config::default();
+        cfg.panel_position = 2;
+        let m = Screen {
+            id: 1,
+            origin: (0, 0),
+            size: (1280, 800),
+        };
+        let before = layout(&cfg, &[m], Some((1200, 775)));
+        cfg.record_notice("test".into(), 0, true);
+        let after = layout(&cfg, &[m], Some((1200, 775)));
+        assert_eq!(after.anchor, Anchor::Top);
+        assert_eq!(after.point, before.point);
+        assert_eq!(after.height(), before.height() + 88);
+    }
+}

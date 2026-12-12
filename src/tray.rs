@@ -1,45 +1,7 @@
+use crate::Message;
 use tokio::sync::mpsc::UnboundedSender;
-
-#[derive(Clone)]
-pub enum Command {
-    Toggle,
-    Dismiss,
-    Refresh,
-    Settings,
-    Quit,
-    CheckUpdate,
-    TestNotification,
-    AboutOpened,
-    AutoCheckUpdates(bool),
-    OpenLink(String),
-    LogoTapped,
-    Metrics(u32, u32, u32),
-    ResetAppearance,
-    ResetDev,
-    LockWindowSize(bool),
-    SettingsResized(u32, u32),
-    Add,
-    Select(usize),
-    Edit(usize),
-    Remove(usize),
-    SaveEdit(String, usize),
-    Language(usize),
-    Theme(i32),
-    Tiles(bool),
-    MoveDevice(String, usize),
-    Orientation(u8),
-    Colored(bool),
-    Notifications(bool),
-    Threshold(u8),
-    Repeat(u32),
-    PanelWidth(u32),
-    HistoryCount(u32),
-    ToggleHistory,
-    DismissNotice(i32),
-}
-
 pub struct Tray {
-    pub sender: UnboundedSender<Command>,
+    pub sender: UnboundedSender<Message>,
     pub icons: Vec<ksni::Icon>,
     pub summary: String,
     pub labels: [String; 3],
@@ -65,14 +27,14 @@ impl ksni::Tray for Tray {
             ..Default::default()
         }
     }
-    fn activate(&mut self, _x: i32, _y: i32) {
-        let _ = self.sender.send(Command::Toggle);
+    fn activate(&mut self, x: i32, y: i32) {
+        let _ = self.sender.send(Message::Toggle(Some((x, y))));
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         [
-            (self.labels[0].clone(), Command::Refresh),
-            (self.labels[1].clone(), Command::Settings),
-            (self.labels[2].clone(), Command::Quit),
+            (self.labels[0].clone(), Message::Refresh),
+            (self.labels[1].clone(), Message::Settings),
+            (self.labels[2].clone(), Message::Quit),
         ]
         .into_iter()
         .map(|(label, command)| {

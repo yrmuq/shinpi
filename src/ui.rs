@@ -1,0 +1,916 @@
+use super::*;
+use iced::{
+    widget::{
+        button, checkbox, column, container, image, mouse_area, opaque, pick_list, pin, row,
+        scrollable, space, stack, svg, text, text_input, tooltip,
+    },
+    Alignment::Center,
+    Border, Color, Element, Fill, Font, Length, Theme,
+};
+use theme::Rgb;
+use Message as M;
+type El<'a> = Element<'a, Message>;
+
+fn color(c: Rgb) -> Color {
+    Color::from_rgb8(c.r, c.g, c.b)
+}
+fn bold() -> Font {
+    Font {
+        weight: iced::font::Weight::Bold,
+        ..Font::DEFAULT
+    }
+}
+fn frame(bg: Rgb, line: Rgb) -> container::Style {
+    container::Style {
+        background: Some(color(bg).into()),
+        border: Border {
+            color: color(line),
+            width: 1.,
+            radius: 5.into(),
+        },
+        ..Default::default()
+    }
+}
+
+impl Panel {
+    pub fn theme(&self, _: Id) -> Theme {
+        let p = &self.palette;
+        Theme::custom(
+            "Breeze",
+            iced::theme::Palette {
+                background: color(p.window),
+                text: color(p.text),
+                primary: color(p.accent),
+                ..Theme::Light.palette()
+            },
+        )
+    }
+    pub fn style(&self, _: &Theme) -> iced::theme::Style {
+        iced::theme::Style {
+            background_color: Color::TRANSPARENT,
+            text_color: color(self.palette.text),
+        }
+    }
+    pub fn reload_graphics(&mut self) {
+        self.palette = theme::system_palette(&self.config.theme);
+        macro_rules! load { ($($name:literal),*)=>{$(
+            self.graphics.insert($name,icons::theme_icon($name).unwrap_or_else(||icons::ThemeIcon{
+                image:icons::Graphic::Vector(svg::Handle::from_memory(include_bytes!(concat!("../ui/icons/",$name,".svg")).as_slice())),tint:true
+            }));
+        )*};}
+        load!(
+            "configure",
+            "window-pin",
+            "input-mouse",
+            "input-keyboard",
+            "audio-headphones",
+            "input-gaming",
+            "battery",
+            "edit",
+            "refresh",
+            "charging"
+        );
+    }
+    fn icon(&self, name: &str, size: u32, ink: Rgb) -> El<'static> {
+        let Some(icon) = self.graphics.get(name) else {
+            return space().width(size).into();
+        };
+        match &icon.image {
+            icons::Graphic::Vector(h) => {
+                let color = icon.tint.then(|| color(ink));
+                svg(h.clone())
+                    .width(size)
+                    .height(size)
+                    .style(move |_, _| svg::Style { color })
+                    .into()
+            }
+            icons::Graphic::Bitmap(h) => image(h.clone()).width(size).height(size).into(),
+        }
+    }
+    fn tr(&self, s: &str) -> String {
+        self.catalog.tr(s)
+    }
+    fn heading(&self, s: &str) -> El<'static> {
+        text(self.tr(s)).font(bold()).into()
+    }
+    fn button_style(&self, status: button::Status, selected: bool, flat: bool) -> button::Style {
+        let p = &self.palette;
+        let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let active = selected || matches!(status, button::Status::Pressed);
+        let visible = hover || selected || !flat;
+        button::Style {
+            text_color: color(if active {
+                p.accent_text
+            } else if status == button::Status::Disabled {
+                p.inactive
+            } else {
+                p.text
+            }),
+            background: visible.then(|| {
+                color(if active {
+                    p.accent
+                } else if hover {
+                    p.button_hover
+                } else {
+                    p.button
+                })
+                .into()
+            }),
+            border: Border {
+                color: if visible {
+                    color(if hover || selected {
+                        p.accent
+                    } else {
+                        p.outline
+                    })
+                } else {
+                    Color::TRANSPARENT
+                },
+                width: 1.,
+                radius: 4.into(),
+            },
+            ..Default::default()
+        }
+    }
+    fn action(&self, label: &str, msg: Option<Message>) -> El<'_> {
+        button(text(self.tr(label)).width(Fill).center())
+            .width(Fill)
+            .padding([6, 9])
+            .on_press_maybe(msg)
+            .style(|_, s| self.button_style(s, false, false))
+            .into()
+    }
+    fn tool(
+        &self,
+        label: &str,
+        content: El<'static>,
+        msg: Message,
+        index: usize,
+        active: bool,
+    ) -> El<'_> {
+        let focused = self.keyboard_index == Some(index);
+        let b = button(container(content).center(32))
+            .padding(0)
+            .on_press(msg)
+            .style(move |_, s| {
+                self.button_style(
+                    if focused { button::Status::Hovered } else { s },
+                    active,
+                    true,
+                )
+            });
+        tooltip(b, text(self.tr(label)), tooltip::Position::Bottom)
+            .style(container::rounded_box)
+            .into()
+    }
+
+    pub fn panel_view(&self, layout: Layout) -> El<'_> {
+        let cfg = &self.config;
+        let p = &self.palette;
+        let i = usize::from(cfg.history_count > 0);
+        let tools = row![
+            self.tool(
+                "Settings",
+                self.icon("configure", 20, p.text),
+                M::Settings,
+                i,
+                false
+            ),
+            self.tool(
+                "Pin window",
+                self.icon(
+                    "window-pin",
+                    20,
+                    if self.pinned { p.accent_text } else { p.text }
+                ),
+                M::Pin,
+                i + 1,
+                self.pinned
+            )
+        ]
+        .spacing(4);
+        let mut header = row![container(self.heading("Devices"))
+            .padding([0, 8])
+            .width(Fill)]
+        .align_y(Center);
+        if i > 0 {
+            header = header.push(
+                self.tool(
+                    if cfg.history_hidden {
+                        "Show notifications"
+                    } else {
+                        "Hide notifications"
+                    },
+                    text(if cfg.history_hidden { "▲" } else { "▼" })
+                        .size(12)
+                        .into(),
+                    M::ToggleHistory,
+                    0,
+                    false,
+                ),
+            );
+        }
+        let header = header.push(container(tools).align_right(Fill));
+        let list: El = if cfg.devices.is_empty() {
+            container(
+                button(text(self.tr("Add")))
+                    .on_press(M::Add)
+                    .padding([6, 22])
+                    .style(move |_, s| {
+                        self.button_style(s, self.keyboard_index == Some(i + 2), false)
+                    }),
+            )
+            .center(Fill)
+            .into()
+        } else {
+            let cols = if cfg.tiles {
+                (layout.width.saturating_sub(10) / 94).clamp(1, 3) as usize
+            } else {
+                1
+            };
+            let mut rows = column![].spacing(6);
+            for chunk in cfg.devices.chunks(cols) {
+                let mut line = row![].spacing(6);
+                for d in chunk {
+                    line = line.push(self.device(d));
+                }
+                for _ in chunk.len()..cols {
+                    line = line.push(space().width(Fill));
+                }
+                rows = rows.push(line);
+            }
+            scrollable(rows).height(Fill).into()
+        };
+        let devices = container(column![header, list].spacing(4))
+            .width(Fill)
+            .height(layout.devices as f32)
+            .padding(8)
+            .style(|_| frame(p.window, p.frame));
+        let top = layout
+            .anchor
+            .contains(iced_exwlshell::reexport::Anchor::Top);
+        let content: El = if layout.history > 0 {
+            let mut notes = column![].spacing(1);
+            for (j, n) in cfg.history.iter().rev().enumerate() {
+                let close = self.tool(
+                    "Dismiss notification",
+                    text("×")
+                        .size(21)
+                        .color(Color::from_rgb8(218, 68, 83))
+                        .into(),
+                    M::DismissNotice(n.id),
+                    i + 2 + usize::from(cfg.devices.is_empty()) + j,
+                    false,
+                );
+                let notice = column![
+                    row![
+                        self.heading(if n.test {
+                            "shinpi notification test"
+                        } else {
+                            "Low device battery"
+                        }),
+                        space().width(Fill),
+                        text(notices::ago(n.at, now(), &self.catalog))
+                            .size(12)
+                            .color(color(p.inactive))
+                    ]
+                    .align_y(Center),
+                    text(&n.message).size(13)
+                ]
+                .spacing(4)
+                .width(Fill);
+                let card = container(row![notice, close].align_y(Center))
+                    .padding([4, 8])
+                    .center_y(71)
+                    .width(Fill)
+                    .style(|_| frame(p.button, p.frame));
+                notes = notes.push(
+                    pin(card)
+                        .x(n.progress() * layout.width as f32)
+                        .height(71)
+                        .width(Fill),
+                );
+            }
+            let progress = self
+                .history_start
+                .map_or(1., |t| (t.elapsed().as_secs_f32() / 0.18).min(1.));
+            let h = layout.history as f32;
+            let block = container(scrollable(notes).height(Fill))
+                .height(h)
+                .width(Fill)
+                .padding(8)
+                .style(|_| frame(p.window, p.frame));
+            let history = container(
+                pin(block)
+                    .width(Fill)
+                    .height(h)
+                    .y((1. - progress) * h * if top { -1. } else { 1. }),
+            )
+            .clip(true);
+            if top {
+                column![devices, history].into()
+            } else {
+                column![history, devices].into()
+            }
+        } else {
+            devices.into()
+        };
+        let progress = self.closing.map_or_else(
+            || {
+                self.opened.map_or(0., |t| {
+                    (1. - t.elapsed().as_secs_f32() / 0.17).max(0.).powi(3)
+                })
+            },
+            |t| (t.elapsed().as_secs_f32() / 0.125).min(1.).powi(2),
+        );
+        pin(content)
+            .width(Fill)
+            .height(Fill)
+            .y(progress * if top { -16. } else { 16. })
+            .into()
+    }
+
+    fn device(&self, d: &config::Selected) -> El<'_> {
+        let p = &self.palette;
+        let tiles = self.config.tiles;
+        let icon = self.icon(d.kind.icon(), if tiles { 28 } else { 22 }, p.text);
+        let ink = if d.reading.charging {
+            Rgb {
+                r: 61,
+                g: 174,
+                b: 233,
+            }
+        } else {
+            d.reading.band().map(icons::charge_color).unwrap_or(p.text)
+        };
+        let mut value = row![].spacing(3).align_y(Center);
+        if d.reading.charging {
+            value = value.push(self.icon("charging", 16, ink));
+        }
+        value = value.push(
+            text(self.catalog.reading(&d.reading))
+                .font(bold())
+                .color(color(ink)),
+        );
+        let name = text(d.name.clone())
+            .width(Fill)
+            .wrapping(text::Wrapping::None);
+        let body: El = if tiles {
+            column![icon, name.center(), value]
+                .spacing(4)
+                .align_x(Center)
+                .into()
+        } else {
+            row![icon, name, value].spacing(8).align_y(Center).into()
+        };
+        container(body)
+            .center_y(if tiles { 92 } else { 40 })
+            .width(Fill)
+            .clip(true)
+            .padding([4, 8])
+            .style(|_| frame(p.button, p.frame))
+            .into()
+    }
+}
+
+impl App {
+    pub fn view(&self, id: Id) -> El<'_> {
+        if self.settings == Some(id) {
+            container(self.settings_view())
+                .width(Fill)
+                .height(Fill)
+                .style(|_| container::background(color(self.ui.palette.window)))
+                .into()
+        } else if let Some(layout) = self.ui.layout.filter(|_| self.ui.panel == Some(id)) {
+            self.ui.panel_view(layout)
+        } else {
+            space().into()
+        }
+    }
+    fn settings_view(&self) -> El<'_> {
+        let mut tabs = row![].spacing(3);
+        for (i, s) in ["General", "Devices", "About", "Dev"].iter().enumerate() {
+            if i == 3 && !self.ui.config.dev_tab {
+                break;
+            }
+            tabs = tabs.push(
+                button(text(self.ui.tr(s)).center().width(Fill))
+                    .width(Fill)
+                    .padding([7, 3])
+                    .on_press(M::Tab(i))
+                    .style(move |_, s| self.ui.button_style(s, self.tab == i, false)),
+            );
+        }
+        let content = match self.tab {
+            1 => self.selected(),
+            2 => self.about(),
+            3 => self.dev(),
+            _ => self.general(),
+        };
+        let mut base = column![tabs, content].spacing(12).padding(12).height(Fill);
+        if !self.error.is_empty() {
+            base = base.push(text(&self.error));
+        }
+        if self.tab == 0 {
+            base = base.push(self.ui.action("Reset", Some(M::ResetAppearance)));
+        }
+        if let Some(dialog) = self.dialog {
+            let overlay = container(self.dialog_view(dialog))
+                .padding(16)
+                .max_width(548)
+                .max_height(456)
+                .width(Fill)
+                .style(|_| frame(self.ui.palette.window, self.ui.palette.frame));
+            stack![
+                base,
+                opaque(
+                    container(overlay)
+                        .padding(12)
+                        .center(Fill)
+                        .style(|_| container::background(Color::BLACK.scale_alpha(0.35)))
+                )
+            ]
+            .into()
+        } else {
+            base.into()
+        }
+    }
+    fn field<'a>(&self, label: &str, control: impl Into<El<'a>>) -> El<'a> {
+        row![
+            text(self.ui.tr(label)).width(Length::FillPortion(4)),
+            container(control).width(Length::FillPortion(5))
+        ]
+        .spacing(8)
+        .align_y(Center)
+        .into()
+    }
+    fn choices(
+        &self,
+        items: &[&str],
+        index: usize,
+        message: impl Fn(usize) -> Message + 'static,
+    ) -> El<'static> {
+        Self::menu(
+            items.iter().map(|s| self.ui.tr(s)).collect(),
+            index,
+            message,
+        )
+    }
+    fn menu(
+        items: Vec<String>,
+        index: usize,
+        message: impl Fn(usize) -> Message + 'static,
+    ) -> El<'static> {
+        let selected = items.get(index).cloned();
+        pick_list(items.clone(), selected, move |s| {
+            message(items.iter().position(|v| *v == s).unwrap_or(0))
+        })
+        .width(Fill)
+        .padding(6)
+        .into()
+    }
+    fn number(&self, label: &str, n: Number, value: u32) -> El<'_> {
+        let enabled =
+            self.ui.config.notifications || !matches!(n, Number::Threshold | Number::Repeat);
+        let current = self
+            .input
+            .as_ref()
+            .filter(|(k, _)| *k == n)
+            .map(|(_, s)| s.clone())
+            .unwrap_or_else(|| value.to_string());
+        let delta = |caption: &'static str, v| {
+            button(text(caption).center().width(22))
+                .padding(6)
+                .style(|_, s| self.ui.button_style(s, false, false))
+                .on_press_maybe(enabled.then_some(M::Change(n, v)))
+        };
+        let input = text_input("", &current)
+            .id(format!("{n:?}"))
+            .on_input_maybe(enabled.then_some(move |s| M::Input(n, s)))
+            .on_submit(M::CommitInput)
+            .padding(6);
+        self.field(
+            label,
+            row![
+                input,
+                delta("−", value.saturating_sub(1)),
+                delta("+", value + 1)
+            ]
+            .spacing(3),
+        )
+    }
+    fn general(&self) -> El<'_> {
+        let c = &self.ui.config;
+        let mut languages = vec![self.ui.tr("System language")];
+        let available = i18n::languages();
+        languages.extend(available.iter().map(|s| i18n::language_label(s)));
+        let index = available
+            .iter()
+            .position(|s| s == &c.language)
+            .map_or(0, |i| i + 1);
+        let dark = self.ui.palette.window.r < 128;
+        let preview = icons::tray_svg(c.minimum(), c.tray_orientation, c.colored_icon, dark);
+        let preview = svg(svg::Handle::from_memory(preview.into_bytes()))
+            .width(32)
+            .height(32);
+        let orientation = self.choices(
+            &[
+                "Horizontal",
+                "Horizontal reversed",
+                "Vertical",
+                "Vertical reversed",
+            ],
+            c.tray_orientation as usize,
+            M::Orientation,
+        );
+        let form = column![
+            self.ui.heading("Appearance"),
+            self.field("Language", Self::menu(languages, index, M::Language)),
+            self.field(
+                "Theme",
+                self.choices(
+                    &["System default", "Light", "Dark"],
+                    match c.theme.as_str() {
+                        "light" => 1,
+                        "dark" => 2,
+                        _ => 0,
+                    },
+                    M::Theme
+                )
+            ),
+            self.field(
+                "Buttons type",
+                self.choices(&["List", "Tiles"], c.tiles as usize, |i| M::Tiles(i == 1))
+            ),
+            self.field("Icon orientation", row![orientation, preview].spacing(6)),
+            self.field(
+                "Icon theme",
+                self.choices(
+                    &["Colored", "Monochrome"],
+                    usize::from(!c.colored_icon),
+                    |i| M::Colored(i == 0)
+                )
+            ),
+            self.field(
+                "Panel position",
+                self.choices(&shell::POSITIONS, c.panel_position as usize, M::Position)
+            ),
+            self.number("Panel width, px", Number::Width, c.panel_width),
+            self.number("Recent notifications", Number::History, c.history_count),
+            iced::widget::rule::horizontal(1),
+            self.ui.heading("Notifications"),
+            self.field(
+                "Notify about low battery",
+                checkbox(c.notifications).on_toggle(M::Notifications)
+            ),
+            self.number("Threshold, ≤ %", Number::Threshold, c.low_threshold.into()),
+            self.number("Repeat every, min", Number::Repeat, c.repeat_minutes)
+        ]
+        .spacing(9)
+        .padding([2, 10]);
+        scrollable(form).height(Fill).into()
+    }
+
+    fn selected(&self) -> El<'_> {
+        let mut rows = column![].spacing(6).padding([0, 8]);
+        let p = &self.ui.palette;
+        if self.ui.config.devices.is_empty() {
+            rows = rows.push(text(self.ui.tr("Add devices to display in the tray.")));
+        }
+        for (i, d) in self.ui.config.devices.iter().enumerate() {
+            let body = row![
+                self.ui.icon(d.kind.icon(), 24, p.text),
+                column![
+                    text(&d.name),
+                    text(&d.source).color(color(p.inactive)).size(12)
+                ]
+                .width(Fill),
+                text(self.ui.catalog.reading(&d.reading))
+            ]
+            .spacing(8)
+            .align_y(Center);
+            let area = mouse_area(container(body).width(Fill).center_y(56))
+                .on_press(M::Press(d.id.clone()))
+                .interaction(iced::mouse::Interaction::Grab);
+            let actions = row![
+                area,
+                self.ui.tool(
+                    "Edit",
+                    self.ui.icon("edit", 18, p.text),
+                    M::Edit(d.id.clone()),
+                    usize::MAX,
+                    false
+                ),
+                self.ui.tool(
+                    "Remove",
+                    text("×")
+                        .size(21)
+                        .color(Color::from_rgb8(218, 68, 83))
+                        .into(),
+                    M::Remove(d.id.clone()),
+                    usize::MAX,
+                    false
+                )
+            ]
+            .spacing(4)
+            .align_y(Center);
+            let target = self.drag.as_ref().is_some_and(|(_, to)| i == *to);
+            let item = container(actions).padding([1, 8]).style(move |_| {
+                if target {
+                    frame(p.button_hover, p.accent)
+                } else {
+                    frame(p.button, p.frame)
+                }
+            });
+            rows = rows.push(mouse_area(item).on_enter(M::Hover(i)));
+        }
+        column![
+            scrollable(rows).height(Fill),
+            row![
+                self.ui.action("Diagnostics", Some(M::Diagnostics)),
+                self.ui.action("Add", Some(M::Add))
+            ]
+            .spacing(8)
+        ]
+        .spacing(8)
+        .into()
+    }
+
+    fn dialog_view(&self, dialog: Dialog) -> El<'_> {
+        let close = self.ui.action("Close", Some(M::CloseDialog));
+        match dialog {
+            Dialog::Edit => column![
+                self.ui.heading("Edit"),
+                self.field(
+                    "Name",
+                    text_input("", &self.edit_name)
+                        .padding(6)
+                        .on_input(M::EditName)
+                        .on_submit(M::SaveEdit)
+                ),
+                self.field(
+                    "Device icon",
+                    self.choices(
+                        &["Mouse", "Keyboard", "Headphones", "Gamepad", "Battery"],
+                        self.edit_kind,
+                        M::EditKind
+                    )
+                ),
+                text(&self.edit_error),
+                row![
+                    self.ui.action("Cancel", Some(M::CloseDialog)),
+                    self.ui.action("Save", Some(M::SaveEdit))
+                ]
+                .spacing(8)
+            ]
+            .spacing(14)
+            .into(),
+            Dialog::Add => {
+                let mut rows = column![].spacing(6).padding([0, 8]);
+                if self.scan.devices.is_empty() {
+                    rows = rows.push(text(self.ui.tr(if self.busy {
+                        "Scanning for devices…"
+                    } else {
+                        "No devices found. Connect a device and refresh the list."
+                    })));
+                }
+                for d in &self.scan.devices {
+                    let added = self.ui.config.devices.iter().any(|s| d.matches_id(&s.id));
+                    let body = row![
+                        self.ui.icon(d.kind.icon(), 22, self.ui.palette.text),
+                        column![
+                            text(&d.name),
+                            text(format!(
+                                "{} · {}",
+                                d.source,
+                                self.ui.catalog.reading(&d.reading)
+                            ))
+                            .size(12)
+                        ]
+                        .width(Fill),
+                        text(self.ui.tr(if added { "Device added" } else { "Add" }))
+                    ]
+                    .align_y(Center)
+                    .spacing(8);
+                    rows = rows.push(
+                        button(body)
+                            .width(Fill)
+                            .padding(9)
+                            .on_press_maybe((!added).then(|| M::Select(d.id.clone())))
+                            .style(|_, s| self.ui.button_style(s, false, false)),
+                    );
+                }
+                column![
+                    self.ui.heading("Discovered devices"),
+                    text(self.ui.tr(
+                        "Each source is listed separately. Choose the one that works for you."
+                    )),
+                    scrollable(rows).height(Fill),
+                    row![
+                        self.ui
+                            .action("Refresh", (!self.busy).then_some(M::Refresh)),
+                        close
+                    ]
+                    .spacing(8)
+                ]
+                .spacing(10)
+                .into()
+            }
+            Dialog::Diagnostics => {
+                let mut lines: Vec<_> = self
+                    .scan
+                    .warnings
+                    .iter()
+                    .map(|s| self.ui.catalog.message(s))
+                    .collect();
+                for d in &self.scan.devices {
+                    if !d.status.is_empty() {
+                        lines.push(format!(
+                            "{} ({}): {}",
+                            d.name,
+                            d.source,
+                            self.ui.catalog.message(&d.status)
+                        ));
+                    }
+                }
+                if let Some(e) = &self.notification_error {
+                    lines.push(notification_error(&self.ui.catalog, e));
+                }
+                if lines.is_empty() {
+                    lines.push(self.ui.tr("All sources have been scanned."));
+                }
+                let mut cards = column![].spacing(8).padding([0, 8]);
+                for line in lines {
+                    cards = cards.push(
+                        container(text(line))
+                            .width(Fill)
+                            .padding(10)
+                            .style(|_| frame(self.ui.palette.button, self.ui.palette.frame)),
+                    );
+                }
+                column![
+                    row![
+                        self.ui.heading("Diagnostics"),
+                        space().width(Fill),
+                        self.ui.tool(
+                            "Close",
+                            text("×").size(21).into(),
+                            M::CloseDialog,
+                            usize::MAX,
+                            false
+                        )
+                    ]
+                    .align_y(Center),
+                    scrollable(cards).height(Fill)
+                ]
+                .spacing(10)
+                .into()
+            }
+        }
+    }
+
+    fn link(label: String, url: String) -> El<'static> {
+        button(text(label))
+            .style(button::text)
+            .padding(0)
+            .on_press(M::OpenLink(url))
+            .into()
+    }
+    fn about(&self) -> El<'_> {
+        use updates::Status::*;
+        let repo = "https://github.com/yrmuq/shinpi";
+        let logo = svg(svg::Handle::from_memory(
+            include_bytes!("../assets/icon.svg").as_slice(),
+        ))
+        .width(self.ui.config.logo_size as f32)
+        .height(self.ui.config.logo_size as f32);
+        let branding = column![
+            mouse_area(logo).on_press(M::LogoTapped),
+            text("shinpi").font(bold()).size(22),
+            text(self.ui.tr("Device battery levels in the KDE Plasma tray.")).center()
+        ]
+        .align_x(Center)
+        .spacing(6)
+        .width(Fill);
+        let info = column![
+            Self::link(self.ui.tr("Repository"), repo.into()),
+            row![
+                text(self.ui.tr("License:")),
+                Self::link(
+                    "GPL-3.0-or-later".into(),
+                    format!("{repo}/blob/main/LICENSE")
+                )
+            ]
+            .spacing(5)
+        ]
+        .spacing(10);
+        let mut body = column![
+            row![branding, container(info).center_x(Fill)].align_y(Center),
+            self.ui.heading("Updates"),
+            row![
+                text(format!(
+                    "{}: {}",
+                    self.ui.tr("Version"),
+                    env!("CARGO_PKG_VERSION")
+                ))
+                .width(Fill),
+                self.ui.action(
+                    "Check for updates",
+                    (!matches!(self.update, Checking)).then_some(M::CheckUpdate)
+                )
+            ]
+            .align_y(Center),
+            text(match &self.update {
+                Idle => String::new(),
+                Checking => self.ui.tr("Checking for updates…"),
+                Current => self.ui.tr("You are using the latest version."),
+                Available(v) => self.ui.catalog.trf("Version {} is available.", &[v]),
+                Failed(e) => e.message(&self.ui.catalog),
+            })
+        ]
+        .spacing(12)
+        .padding([4, 8]);
+        if matches!(self.update, Available(_)) {
+            body = body.push(self.ui.action(
+                "Open release",
+                Some(M::OpenLink(format!("{repo}/releases/latest"))),
+            ));
+        }
+        body = body.push(self.ui.heading("Thanks to"));
+        let line = |a: El<'static>, b: El<'static>, c: El<'static>| {
+            row![
+                container(a).width(Length::FillPortion(3)),
+                container(b).width(Length::FillPortion(5)),
+                container(c).width(Length::FillPortion(8))
+            ]
+            .spacing(6)
+        };
+        body = body
+            .push(line(
+                self.ui.heading("Component"),
+                self.ui.heading("Upstream"),
+                self.ui.heading("Integration Details"),
+            ))
+            .push(iced::widget::rule::horizontal(1));
+        for part in about::parts() {
+            body = body.push(line(
+                text(part.name).into(),
+                Self::link(part.upstream, part.url),
+                text(self.ui.tr(&part.detail)).into(),
+            ));
+        }
+        scrollable(body).height(Fill).into()
+    }
+    fn dev(&self) -> El<'_> {
+        let c = &self.ui.config;
+        let mut body = column![
+            self.number("Window width", Number::SettingsWidth, c.settings_width),
+            self.number("Window height", Number::SettingsHeight, c.settings_height),
+            self.number("Logo size", Number::Logo, c.logo_size),
+            self.field(
+                "Lock window resizing",
+                checkbox(c.lock_window_size).on_toggle(M::LockWindowSize)
+            ),
+            self.field(
+                "Automatically check for updates",
+                checkbox(c.auto_check_updates).on_toggle(M::AutoCheckUpdates)
+            ),
+            self.ui.heading("Notification diagnostics"),
+            self.ui.action(
+                "Send test notification",
+                (!self.testing_notification).then_some(M::TestNotification)
+            ),
+        ]
+        .spacing(10)
+        .padding([2, 8]);
+        if self.testing_notification {
+            body = body.push(text(self.ui.tr("Sending a test notification…")));
+        } else if let Some(result) = &self.notification_test {
+            body=body.push(text(match result{
+                Ok(id)=>self.ui.catalog.trf("The system accepted notification ID {}. If no popup appeared, check Do Not Disturb and shinpi notification permissions in KDE.",&[&id.to_string()]),
+                Err(e)=>notification_error(&self.ui.catalog,e),
+            }));
+        }
+        body = body
+            .push(text(notify::diagnostics(
+                c,
+                &self.scan,
+                now(),
+                &self.ui.catalog,
+            )))
+            .push(self.ui.action("Icon sources", Some(M::Icons)));
+        if self.icons_expanded {
+            let mut names: Vec<_> = self.ui.graphics.keys().copied().collect();
+            names.sort();
+            for name in names {
+                body = body.push(text(format!(
+                    "{name}: {}",
+                    icons::source_format(name).unwrap_or_else(|| self.ui.tr("Bundled"))
+                )));
+            }
+        }
+        scrollable(body.push(self.ui.action("Reset", Some(M::ResetDev))))
+            .height(Fill)
+            .into()
+    }
+}

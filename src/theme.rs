@@ -176,6 +176,7 @@ pub struct Rgb {
     pub b: u8,
 }
 
+#[derive(Clone, PartialEq)]
 pub struct UiPalette {
     pub window: Rgb,
     pub button: Rgb,

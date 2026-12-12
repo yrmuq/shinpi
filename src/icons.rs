@@ -7,14 +7,19 @@ const SVG_CACHE_LIMIT: usize = 16;
 const SVG_CACHE_BYTES: usize = 256 * 1024;
 
 thread_local! {
-    static SVG_IMAGES: RefCell<Vec<(Vec<u8>, slint::Image)>> = const { RefCell::new(Vec::new()) };
+    static SVG_IMAGES: RefCell<Vec<(Vec<u8>, iced::widget::svg::Handle)>> = const { RefCell::new(Vec::new()) };
 }
 
-pub fn svg_image(data: &[u8]) -> Option<slint::Image> {
-    cached_svg(data, || slint::Image::load_from_svg_data(data).ok())
+pub fn svg_image(data: &[u8]) -> Option<iced::widget::svg::Handle> {
+    cached_svg(data, || {
+        Some(iced::widget::svg::Handle::from_memory(data.to_vec()))
+    })
 }
 
-fn cached_svg(data: &[u8], decode: impl FnOnce() -> Option<slint::Image>) -> Option<slint::Image> {
+fn cached_svg(
+    data: &[u8],
+    decode: impl FnOnce() -> Option<iced::widget::svg::Handle>,
+) -> Option<iced::widget::svg::Handle> {
     if let Some(image) = SVG_IMAGES.with(|images| {
         images
             .borrow()
@@ -40,14 +45,21 @@ fn cached_svg(data: &[u8], decode: impl FnOnce() -> Option<slint::Image>) -> Opt
     Some(image)
 }
 
+#[derive(Clone)]
+pub enum Graphic {
+    Vector(iced::widget::svg::Handle),
+    Bitmap(iced::widget::image::Handle),
+}
+
+#[derive(Clone)]
 pub struct ThemeIcon {
-    pub image: slint::Image,
+    pub image: Graphic,
     pub tint: bool,
 }
 pub fn theme_icon(name: &str) -> Option<ThemeIcon> {
     let path = locate_icon(name)?;
     let tint = should_tint(&path);
-    let image = load_slint_image(&path)?;
+    let image = load_image(&path)?;
     Some(ThemeIcon { image, tint })
 }
 
@@ -429,11 +441,13 @@ fn should_tint(path: &Path) -> bool {
     colors.len() <= 1
 }
 
-fn load_slint_image(path: &Path) -> Option<slint::Image> {
+fn load_image(path: &Path) -> Option<Graphic> {
     if path.extension()?.to_str()?.eq_ignore_ascii_case("svg") {
-        svg_image(&std::fs::read(path).ok()?)
+        svg_image(&std::fs::read(path).ok()?).map(Graphic::Vector)
     } else {
-        slint::Image::load_from_path(path).ok()
+        Some(Graphic::Bitmap(iced::widget::image::Handle::from_path(
+            path,
+        )))
     }
 }
 
@@ -541,7 +555,7 @@ mod tests {
         let loads = std::cell::Cell::new(0);
         let decode = || {
             loads.set(loads.get() + 1);
-            Some(slint::Image::default())
+            Some(iced::widget::svg::Handle::from_memory(vec![]))
         };
         assert!(cached_svg(b"first", decode).is_some());
         assert!(cached_svg(b"first", decode).is_some());

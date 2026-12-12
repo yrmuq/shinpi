@@ -52,7 +52,7 @@ ldd "$BIN" | awk '/=>/ { print $3 }' | while read -r lib; do
     if sh shared-ci/desktop/excluded-library.sh "$base"; then continue; fi
     cp -L "$lib" "$APPDIR/usr/lib/$base"
 done
-# Slint loads its X11 keyboard support at runtime, so ldd does not see it.
+# The X11 backend loads its X11 keyboard support at runtime, so ldd does not see it.
 for soname in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1; do
     lib=$(ldconfig -p | awk -v name="$soname" '$1 == name && $0 ~ /x86-64/ {print $NF; exit}')
     if [ ! -f "$lib" ]; then

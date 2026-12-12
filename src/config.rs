@@ -20,6 +20,7 @@ pub struct Config {
     pub low_threshold: u8,
     pub repeat_minutes: u32,
     pub panel_width: u32,
+    pub panel_position: u8,
     #[serde(rename = "history_enabled", skip_serializing)]
     legacy_history_enabled: Option<bool>,
     pub history_hidden: bool,
@@ -52,6 +53,7 @@ impl Default for Config {
             low_threshold: 15,
             repeat_minutes: 60,
             panel_width: 300,
+            panel_position: 0,
             legacy_history_enabled: None,
             history_hidden: false,
             history_count: 3,
@@ -141,6 +143,7 @@ impl Config {
         self.tray_orientation = defaults.tray_orientation;
         self.colored_icon = defaults.colored_icon;
         self.panel_width = defaults.panel_width;
+        self.panel_position = defaults.panel_position;
         self.legacy_history_enabled = None;
         self.history_hidden = defaults.history_hidden;
         self.set_history_count(defaults.history_count);
@@ -271,6 +274,9 @@ pub fn load() -> Config {
         Err(_) => Config::default(),
     };
     config.panel_width = config.panel_width.clamp(280, 800);
+    if config.panel_position > 8 {
+        config.panel_position = 0;
+    }
     config.normalize_metrics();
     config.normalize_history();
     config.tray_orientation = config.tray_orientation.min(3);

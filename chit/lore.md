@@ -2,6 +2,9 @@
 
 ## Required Behavior
 
+- On Plasma Wayland with compatible layer-shell, never map a regular window for the tray panel, even briefly. Systems without layer-shell may show a taskbar entry.
+- Leave existing KWin window rules untouched. Tell users in the migration release that they can remove old shinpi rules manually.
+
 - Do not build or publish aarch64 AppImage or Flatpak packages until that support is explicitly requested.
 - Keep the About attribution table limited to Component, Upstream and Integration Details, matching yoin's dev UI; the user explicitly excluded a License column.
 - Appearance Reset preserves devices, saved readings, notification timestamps, notification rules and the update-check preference, and applies the default history limit; Dev Reset restores window dimensions, logo size, the resize lock and automatic update checks.
@@ -19,12 +22,3 @@
 - Keep the existing Flatpak signing key, application ID and GitHub Pages remote so installed Flatpaks can update in place.
 
 - `flatpak-builder --run` rejects `--user`; the sandbox launch check passes only `--arch`, because that mode has a separate option table from the build command.
-- Preserve KWin's `Order` when present and remove legacy `rules`/`count` there: Plasma 6.8 migrates a non-empty legacy list by deleting every unlisted rule group, even those listed in `Order`.
-- Preserve other KWin rule sections and their order; keep a non-overwritten backup before changing `kwinrulesrc`, and abort on read or backup errors.
-
-## Compatibility Workarounds
-
-- Recreate hidden window components before showing them again: Slint 1.18 resets native window attributes on Wayland hide, losing the class and initial title; remove this workaround only after verifying that the backend preserves both across hide/show.
-- Give device and notice panels distinct native classes and recognize them before captions arrive; Wayland title propagation can occur after the first KWin placement.
-- Wait for KWin rule reload acknowledgement and a subsequent round trip before exposing the tray item; reconfigure is asynchronous and an early click can precede the taskbar rules.
-- Activate the device panel in KWin when it opens so Wayland can deliver focus loss; treat the device and notification panels as one unit for dismissal.

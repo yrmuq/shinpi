@@ -11,8 +11,8 @@ cleanup() {
     for pid in "$trace_pid" "$app_pid" "$shell_pid" "$kwin_pid"; do
         if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
     done
-    grep -E "SHINPI-|set_app_id|error" "$probe/app.log" 2>/dev/null | tail -25 || true
-    grep -E 'SHINPI-PROBE|shinpi|Scripting|QML' "$probe/kwin.log" 2>/dev/null | tail -40 || true
+    grep -E "SHINPI-|get_layer_surface|set_anchor|set_margin|get_toplevel|panicked|error" "$probe/app.log" 2>/dev/null | tail -25 || true
+    grep -E 'shinpi|QML' "$probe/kwin.log" 2>/dev/null | tail -40 || true
     rm -rf "$probe"
 }
 trap cleanup EXIT
@@ -52,29 +52,6 @@ watcher_items() {
 }
 wait_for 'Plasma system tray' sh -c 'gdbus call --session --dest org.kde.StatusNotifierWatcher --object-path /StatusNotifierWatcher --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems >/dev/null 2>&1'
 
-cat > "$probe/placement.js" <<'JS'
-const timer = new QTimer();
-timer.interval = 250;
-timer.timeout.connect(() => {
-    const surfaces = workspace.windowList();
-    const popup = surfaces.find(window => window.caption === "shinpi-devices");
-    if (!popup) { return; }
-    const panel = surfaces.find(window => window.dock && String(window.resourceClass) === "plasmashell");
-    const geometry = rect => ({ x: rect.x, y: rect.y, width: rect.width, height: rect.height });
-    console.log("SHINPI-PROBE " + JSON.stringify({
-        popup: geometry(popup.frameGeometry),
-        panel: panel ? geometry(panel.frameGeometry) : null,
-        resourceClass: String(popup.resourceClass),
-        skipTaskbar: popup.skipTaskbar,
-        wayland: !popup.x11Client
-    }));
-});
-timer.start();
-JS
-id=$(dbus --dest org.kde.KWin --object-path /Scripting --method org.kde.kwin.Scripting.loadScript "$probe/placement.js" shinpi-ci-probe | sed -nE 's/^\((int32 )?([0-9]+),\)$/\2/p')
-test -n "$id"
-dbus --dest org.kde.KWin --object-path "/Scripting/Script$id" --method org.kde.kwin.Script.run
-
 flatpak run --command=sh "$app" -c '
     printf "Flatpak host config: %s\n" "${HOST_XDG_CONFIG_HOME:-$HOME/.config}"
     grep -H "^Theme=" "${HOST_XDG_CONFIG_HOME:-$HOME/.config}/kdeglobals" /run/host/share/icons/Papirus/index.theme || true
@@ -99,7 +76,31 @@ wait_for 'Shinpi process' pgrep -x shinpi
 sudo timeout 18s strace -f -e trace=openat -s 256 -o "$probe/icons.log" -p "$(pgrep -n -x shinpi)" &
 trace_pid=$!
 wait_for 'file access tracer' test -f "$probe/icons.log"
-dbus --dest "$service" --object-path "$object" --method org.kde.StatusNotifierItem.Activate 1150 775
-wait_for 'Shinpi popup' grep -q SHINPI-PROBE "$probe/kwin.log"
-grep 'SHINPI-PROBE' "$probe/kwin.log" | tail -1
+activate() {
+    dbus --dest "$service" --object-path "$object" --method org.kde.StatusNotifierItem.Activate 1150 775
+}
+rendered() {
+    grep -Eq 'wl_surface[^.]*\.attach\(wl_buffer' "$probe/$1"
+}
+activate
+wait_for 'layer-shell popup' grep -Eq 'zwlr_layer_shell_v1.*get_layer_surface.*shinpi-devices' "$probe/app.log"
+wait_for 'first frame' rendered app.log
+sleep 0.5
+activate
+wait_for 'tray panel close' grep -Eq 'zwlr_layer_surface_v1.*\.destroy\(' "$probe/app.log"
+sleep 0.5
+offset=$(wc -l < "$probe/app.log")
+reopened() {
+    tail -n "+$((offset + 1))" "$probe/app.log" > "$probe/reopened.log"
+    grep -Eq 'get_layer_surface.*shinpi-devices' "$probe/reopened.log" && rendered reopened.log
+}
+activate
+wait_for 'tray panel reopen' reopened
+kill -0 "$app_pid"
+test "$(grep -c 'get_layer_surface.*shinpi-devices' "$probe/app.log")" -eq 2
+if grep -Eq 'xdg_surface.*\.get_toplevel\(' "$probe/app.log"; then
+    echo "Tray activation created a regular window" >&2
+    exit 1
+fi
 grep 'Papirus' "$probe/icons.log" | tail -12 || true
+printf '%s\n' 'Plasma rendered and reopened the tray panel without a taskbar window'

@@ -1,0 +1,729 @@
+use super::*;
+use iced::keyboard::{key::Named, Key};
+use iced::window::Event as Win;
+use Message::*;
+
+impl App {
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut list = vec![
+            iced::event::listen_with(|event, _, id| match event {
+                iced::Event::Window(event) => Some(Window(id, event)),
+                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                    key, modifiers, ..
+                }) => Some(Message::Key(id, key, modifiers.shift())),
+                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                    iced::mouse::Button::Left,
+                )) => Some(CheckInput),
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                    iced::mouse::Button::Left,
+                )) => Some(Release),
+                _ => None,
+            }),
+            iced::time::every(Duration::from_secs(2)).map(|_| ThemePoll),
+        ];
+
+        if self.ui.closing.is_some()
+            || self.ui.opened.is_some()
+            || self.ui.history_start.is_some()
+            || self.ui.config.history.iter().any(notices::Note::closing)
+        {
+            list.push(iced::time::every(Duration::from_millis(16)).map(|_| Tick));
+        }
+        Subscription::batch(list)
+    }
+
+    fn refresh(&mut self) {
+        if !self.busy {
+            self.busy = true;
+            let _ = self.refresh.send(());
+        }
+    }
+    fn dismiss(&mut self) {
+        if self.ui.panel.is_some() {
+            self.ui.closing.get_or_insert_with(Instant::now);
+        }
+    }
+
+    fn open_panel(&mut self, click: Option<(i32, i32)>) -> Task<Message> {
+        if self
+            .last_toggle
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(220))
+        {
+            return Task::none();
+        }
+        self.last_toggle = Some(Instant::now());
+        if self.ui.panel.is_some() {
+            if self.ui.closing.is_none() {
+                self.dismiss();
+            }
+            return Task::none();
+        }
+        if self
+            .last_blur
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(220))
+        {
+            return Task::none();
+        }
+        self.refresh();
+        self.ui.reload_graphics();
+        self.click = click;
+        self.ui.keyboard_index = None;
+        if self.backend == Backend::X11 {
+            self.screens = shell::x11_screens();
+        }
+        let layout = shell::layout(&self.ui.config, &self.screens, self.click);
+        let (id, task) = if self.layer.is_some() {
+            (Id::unique(), Task::none())
+        } else {
+            layout.open(self.backend)
+        };
+        self.ui.panel = Some(id);
+        self.ui.layout = Some(layout);
+        self.ui.opened = Some(Instant::now());
+        task
+    }
+
+    fn open_settings(&mut self) -> Task<Message> {
+        if !self.ui.pinned {
+            self.dismiss();
+        }
+        self.ui.reload_graphics();
+        if let Some(id) = self.settings {
+            return Task::batch([window::minimize(id, false), window::gain_focus(id)]);
+        }
+        let (w, h) = (
+            self.ui.config.settings_width,
+            self.ui.config.settings_height,
+        );
+        let (id, task) = window::open(window::Settings {
+            size: Size::new(w as f32, h as f32),
+            min_size: Some(Size::new(360., 240.)),
+            max_size: Some(Size::new(2200., 1800.)),
+            resizable: !self.ui.config.lock_window_size,
+            platform_specific: window::settings::PlatformSpecific {
+                application_id: "io.github.yrmuq.shinpi".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        self.settings = Some(id);
+        task.discard()
+    }
+
+    fn resize_settings(&mut self) -> Task<Message> {
+        let Some(id) = self.settings else {
+            return Task::none();
+        };
+        Task::batch([
+            window::set_resizable(id, !self.ui.config.lock_window_size),
+            window::resize(
+                id,
+                Size::new(
+                    self.ui.config.settings_width as f32,
+                    self.ui.config.settings_height as f32,
+                ),
+            ),
+        ])
+    }
+
+    fn relayout(&mut self) -> Task<Message> {
+        if let Some(id) = self.ui.panel {
+            let next = shell::layout(&self.ui.config, &self.screens, self.click);
+            if self.ui.layout != Some(next) {
+                self.ui.layout = Some(next);
+                if self.layer.is_none() {
+                    return next.resize(self.backend, id);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn key(&mut self, id: Id, key: Key, shift: bool) -> Task<Message> {
+        if self.ui.panel == Some(id) {
+            let mut controls = vec![];
+            if self.ui.config.history_count > 0 {
+                controls.push(ToggleHistory);
+            }
+            controls.extend([Settings, Pin]);
+            if self.ui.config.devices.is_empty() {
+                controls.push(Add);
+            }
+            if !self.ui.config.history_hidden {
+                controls.extend(
+                    self.ui
+                        .config
+                        .history
+                        .iter()
+                        .rev()
+                        .map(|n| DismissNotice(n.id)),
+                );
+            }
+            match key {
+                Key::Named(Named::Escape) if !self.ui.pinned => self.dismiss(),
+                Key::Named(Named::Tab) => {
+                    let n = controls.len();
+                    self.ui.keyboard_index = Some(match self.ui.keyboard_index {
+                        Some(i) if shift => (i + n - 1) % n,
+                        Some(i) => (i + 1) % n,
+                        None if shift => n - 1,
+                        None => 0,
+                    });
+                }
+                Key::Named(Named::Enter | Named::Space) => {
+                    if let Some(msg) = self.ui.keyboard_index.and_then(|i| controls.get(i)) {
+                        return self.update(msg.clone());
+                    }
+                }
+                _ => {}
+            }
+        } else if self.settings == Some(id) {
+            match key {
+                Key::Named(Named::Escape) if self.dialog.is_some() => {
+                    return self.update(CloseDialog)
+                }
+                Key::Named(Named::Tab) if shift => {
+                    return Task::batch([
+                        self.handle(CommitInput),
+                        iced::widget::operation::focus_previous(),
+                    ])
+                }
+                Key::Named(Named::Tab) => {
+                    return Task::batch([
+                        self.handle(CommitInput),
+                        iced::widget::operation::focus_next(),
+                    ])
+                }
+                _ => {}
+            }
+        }
+        Task::none()
+    }
+
+    fn update_tray(&self) {
+        let cfg = &self.ui.config;
+        let dark = theme::resolved(&cfg.theme, theme::system_dark()) == "dark";
+        let icons = icons::tray(cfg.minimum(), cfg.tray_orientation, cfg.colored_icon, dark);
+        let summary = if cfg.devices.is_empty() {
+            self.ui.catalog.tr("Add devices")
+        } else {
+            cfg.devices
+                .iter()
+                .map(|d| format!("{}: {}", d.name, self.ui.catalog.reading(&d.reading)))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let labels = ["Refresh", "Settings", "Quit"].map(|s| self.ui.catalog.tr(s));
+        let tray = self.tray.clone();
+        self.runtime.spawn(async move {
+            tray.update(move |t| {
+                t.icons = icons;
+                t.summary = summary;
+                t.labels = labels;
+            })
+            .await;
+        });
+    }
+
+    fn check_updates(&mut self, automatic: bool) {
+        if self
+            .update
+            .can_check(automatic, self.ui.config.auto_check_updates)
+        {
+            self.update = updates::Status::Checking;
+            let tx = self.sender.clone();
+            self.runtime.spawn(async move {
+                let result = tokio::task::spawn_blocking(updates::check)
+                    .await
+                    .unwrap_or(Err(updates::Failure::Worker));
+                let _ = tx.send(Event(crate::Event::UpdateChecked(result)));
+            });
+        }
+    }
+
+    fn background(&mut self, event: crate::Event) -> bool {
+        use crate::Event::*;
+        match event {
+            Started => self.busy = true,
+            Scanned(result, at) => {
+                self.busy = false;
+                let changed = self.ui.config.observe(&result);
+                for (id, message) in notify::due(&self.ui.config, &result, at, &self.ui.catalog) {
+                    if self.pending_notifications.insert(id.clone()) {
+                        let tx = self.sender.clone();
+                        let title = self.ui.catalog.tr("Low device battery");
+                        self.runtime.spawn(async move {
+                            let result = notify::send(&title, &message)
+                                .await
+                                .map(|_| ())
+                                .map_err(|e| e.to_string());
+                            let _ = tx.send(Event(Notified(id, at, message, result)));
+                        });
+                    }
+                }
+                self.scan = result;
+                return changed;
+            }
+            Notified(id, at, message, result) => {
+                self.pending_notifications.remove(&id);
+                match result {
+                    Ok(()) => {
+                        if let Some(d) = self.ui.config.devices.iter_mut().find(|d| d.id == id) {
+                            d.last_notified = at;
+                        }
+                        self.notification_error = None;
+                        self.ui.config.record_notice(message, at, false);
+                        return true;
+                    }
+                    Err(e) => self.notification_error = Some(e),
+                }
+            }
+            NotificationTested(result) => {
+                self.testing_notification = false;
+                self.notification_test = Some(result);
+            }
+            UpdateChecked(result) => {
+                self.update = match result {
+                    Ok(Some(v)) => updates::Status::Available(v),
+                    Ok(None) => updates::Status::Current,
+                    Err(e) => updates::Status::Failed(e),
+                }
+            }
+            LinkOpened(result) => {
+                self.error = result
+                    .err()
+                    .map(|e| {
+                        format!(
+                            "[SHINPI-LINK] {} {e}",
+                            self.ui.catalog.tr("Could not open the link.")
+                        )
+                    })
+                    .unwrap_or_default()
+            }
+        }
+        false
+    }
+
+    fn test_notice(&mut self) -> bool {
+        if self.testing_notification {
+            return false;
+        }
+        self.testing_notification = true;
+        let tx = self.sender.clone();
+        let title = self.ui.catalog.tr("shinpi notification test");
+        let body = self
+            .ui
+            .catalog
+            .tr("This test bypasses battery levels and notification rules.");
+        let changed = self.ui.config.record_notice(body.clone(), now(), true);
+        self.runtime.spawn(async move {
+            let result = notify::send(&title, &body).await.map_err(|e| e.to_string());
+            let _ = tx.send(Event(crate::Event::NotificationTested(result)));
+        });
+        changed
+    }
+
+    fn commit(&mut self) -> Task<Message> {
+        if let Err(e) = config::save(&self.ui.config) {
+            self.error =
+                self.ui
+                    .catalog
+                    .failure("SHINPI-CONFIG-SAVE", "Could not save settings: {}", e);
+            eprintln!("shinpi: {}", self.error);
+        } else if self.error.starts_with("[SHINPI-CONFIG-SAVE]") {
+            self.error.clear();
+        }
+        self.update_tray();
+        self.relayout()
+    }
+
+    pub fn update(&mut self, msg: Message) -> Task<Message> {
+        let was_open = self.ui.panel.is_some();
+        let task = self.handle(msg);
+        if let Some(layer) = &self.layer {
+            if was_open || self.ui.panel.is_some() {
+                layer.send_replace(self.ui.panel.map(|_| Arc::new(self.ui.clone())));
+            }
+        }
+        task
+    }
+
+    fn handle(&mut self, msg: Message) -> Task<Message> {
+        let mut resize = false;
+        match msg {
+            LayerStopped(error) => {
+                self.error = self.ui.catalog.failure(
+                    "SHINPI-EVENT-LOOP",
+                    "Could not run the event loop: {}",
+                    error,
+                );
+                eprintln!("shinpi: {}", self.error);
+                self.layer = None;
+                self.backend = Backend::Wayland;
+                if self.ui.panel.take().is_some() {
+                    self.last_toggle = None;
+                    self.ui.closing = None;
+                    return self.open_panel(self.click);
+                }
+                return Task::none();
+            }
+            Toggle(p) => return self.open_panel(p),
+            Pin => {
+                self.ui.pinned = !self.ui.pinned;
+                return Task::none();
+            }
+            Refresh => {
+                self.refresh();
+                return Task::none();
+            }
+            Settings => return self.open_settings(),
+            Add => {
+                self.dialog = Some(Dialog::Add);
+                self.refresh();
+                return self.open_settings();
+            }
+            Quit => return iced::exit(),
+            Shell(event) => {
+                match event {
+                    ShellEvent::OutputAdded(o) | ShellEvent::OutputUpdated(o) => {
+                        self.screens.retain(|m| m.id != o.id);
+                        let size = o.logical_size.or_else(|| {
+                            o.modes.iter().find(|m| m.current).map(|m| {
+                                let s = o.scale_factor.max(1);
+                                (m.dimensions.0 / s, m.dimensions.1 / s)
+                            })
+                        });
+                        if let Some(size) = size {
+                            self.screens.push(Screen {
+                                id: o.id,
+                                origin: o.logical_position.unwrap_or(o.location),
+                                size,
+                            });
+                        }
+                    }
+                    ShellEvent::OutputRemoved(o) => self.screens.retain(|m| m.id != o.id),
+                    _ => return Task::none(),
+                }
+                return self.relayout();
+            }
+            Mapped(id) => {
+                if self.ui.panel == Some(id) && self.backend == Backend::X11 {
+                    return window::gain_focus(id);
+                }
+                return Task::none();
+            }
+            Window(id, event) => match event {
+                Win::Unfocused if self.settings == Some(id) => return self.handle(CommitInput),
+                Win::Closed => {
+                    if self.ui.panel == Some(id) {
+                        self.ui.panel = None;
+                        self.ui.closing = None;
+                        self.ui.layout = None;
+                    }
+                    if self.settings == Some(id) {
+                        self.settings = None;
+                        self.dialog = None;
+                        self.drag = None;
+                        return self.handle(CommitInput);
+                    }
+                    if self.settings.is_none() && self.ui.panel.is_none() {
+                        self.ui.graphics.clear();
+                    }
+                    return Task::none();
+                }
+                Win::Unfocused if self.ui.panel == Some(id) && !self.ui.pinned => {
+                    self.last_blur = Some(Instant::now());
+                    self.dismiss();
+                    return Task::none();
+                }
+                Win::Resized(size) if self.settings == Some(id) => {
+                    if self.ui.config.lock_window_size {
+                        return Task::none();
+                    }
+                    if !self
+                        .ui
+                        .config
+                        .record_window_size(size.width.round() as u32, size.height.round() as u32)
+                    {
+                        return Task::none();
+                    }
+                }
+                _ => return Task::none(),
+            },
+            Message::Key(id, k, shift) => return self.key(id, k, shift),
+            ThemePoll => {
+                let palette = theme::system_palette(&self.ui.config.theme);
+                let changed = self.ui.palette != palette;
+                self.ui.palette = palette;
+                if changed {
+                    self.update_tray();
+                }
+                if changed && (self.ui.panel.is_some() || self.settings.is_some()) {
+                    self.ui.reload_graphics();
+                }
+                return Task::none();
+            }
+            Tick => {
+                if self
+                    .ui
+                    .opened
+                    .is_some_and(|t| t.elapsed().as_millis() >= 170)
+                {
+                    self.ui.opened = None;
+                }
+                if self
+                    .ui
+                    .history_start
+                    .is_some_and(|t| t.elapsed().as_millis() >= 180)
+                {
+                    self.ui.history_start = None;
+                }
+                let mut tasks = vec![];
+                if self
+                    .ui
+                    .closing
+                    .is_some_and(|t| t.elapsed().as_millis() >= 125)
+                {
+                    self.ui.closing = None;
+                    self.ui.opened = None;
+                    self.ui.layout = None;
+                    if let Some(id) = self.ui.panel.take() {
+                        if self.settings.is_none() {
+                            self.ui.graphics.clear();
+                        }
+                        if self.layer.is_none() {
+                            tasks.push(window::close(id));
+                        }
+                    }
+                }
+                if notices::remove_dismissed(&mut self.ui.config.history, Instant::now()) {
+                    tasks.push(self.commit());
+                }
+                return Task::batch(tasks);
+            }
+            Event(event) => {
+                if !self.background(event) {
+                    return Task::none();
+                }
+            }
+            Tab(tab) => {
+                self.tab = tab;
+                self.drag = None;
+                self.input = None;
+                if tab == 2 {
+                    self.check_updates(true);
+                }
+                return Task::none();
+            }
+            Select(id) => {
+                if let Some(d) = self.scan.devices.iter().find(|d| d.id == id) {
+                    self.ui.config.add(d);
+                }
+            }
+            Remove(id) => self.ui.config.devices.retain(|d| d.id != id),
+            Press(id) => {
+                if let Some(i) = self.ui.config.devices.iter().position(|d| d.id == id) {
+                    self.drag = Some((id, i));
+                }
+                return Task::none();
+            }
+            Hover(i) => {
+                if let Some((_, to)) = &mut self.drag {
+                    *to = i;
+                }
+                return Task::none();
+            }
+            Release => {
+                let Some((id, i)) = self.drag.take() else {
+                    return Task::none();
+                };
+                if !self.ui.config.move_device(&id, i) {
+                    return Task::none();
+                }
+            }
+            Diagnostics => {
+                self.dialog = Some(Dialog::Diagnostics);
+                return Task::none();
+            }
+            CloseDialog => {
+                self.dialog = None;
+                self.edit_error.clear();
+                return Task::none();
+            }
+            Edit(id) => {
+                if let Some(d) = self.ui.config.devices.iter().find(|d| d.id == id) {
+                    self.editing = id;
+                    self.edit_name = d.name.clone();
+                    self.edit_kind = d.kind as usize;
+                    self.edit_error.clear();
+                    self.dialog = Some(Dialog::Edit);
+                }
+                return Task::none();
+            }
+            EditName(name) => {
+                self.edit_name = name;
+                return Task::none();
+            }
+            EditKind(index) => {
+                self.edit_kind = index;
+                return Task::none();
+            }
+            SaveEdit => {
+                let name: String = self.edit_name.trim().chars().take(80).collect();
+                if name.is_empty() {
+                    self.edit_error = self.ui.catalog.tr("Enter a device name.");
+                    return Task::none();
+                }
+                if let Some(d) = self
+                    .ui
+                    .config
+                    .devices
+                    .iter_mut()
+                    .find(|d| d.id == self.editing)
+                {
+                    use device::Kind::*;
+                    d.name = name;
+                    d.kind = [Mouse, Keyboard, Headset, Gamepad, Other][self.edit_kind.min(4)];
+                }
+                self.dialog = None;
+            }
+            Language(i) => {
+                self.ui.config.language = i
+                    .checked_sub(1)
+                    .and_then(|i| i18n::languages().get(i).cloned())
+                    .unwrap_or_default();
+                self.ui.catalog = Arc::new(i18n::Catalog::load(&self.ui.config.language));
+            }
+            Theme(i) => {
+                self.ui.config.theme = ["system", "light", "dark"][i.min(2)].into();
+                self.ui.reload_graphics();
+            }
+            Tiles(v) => self.ui.config.tiles = v,
+            Position(i) => self.ui.config.panel_position = i.min(8) as u8,
+            Orientation(i) => self.ui.config.tray_orientation = i.min(3) as u8,
+            Colored(v) => self.ui.config.colored_icon = v,
+            Notifications(v) => {
+                self.ui.config.notifications = v;
+                self.refresh();
+            }
+            CheckUpdate => {
+                self.check_updates(false);
+                return Task::none();
+            }
+            TestNotification => {
+                if !self.test_notice() {
+                    return Task::none();
+                }
+            }
+            AutoCheckUpdates(v) => self.ui.config.auto_check_updates = v,
+            OpenLink(url) => {
+                let tx = self.sender.clone();
+                self.runtime.spawn(async move {
+                    let result = updates::open_link(&url).await.map_err(|e| e.to_string());
+                    let _ = tx.send(Event(crate::Event::LinkOpened(result)));
+                });
+                return Task::none();
+            }
+            LogoTapped => {
+                if !self.logo_taps.push(Instant::now()) {
+                    return Task::none();
+                }
+                self.ui.config.dev_tab = !self.ui.config.dev_tab;
+                if !self.ui.config.dev_tab && self.tab == 3 {
+                    self.tab = 2;
+                }
+            }
+            Icons => {
+                self.icons_expanded = !self.icons_expanded;
+                return Task::none();
+            }
+            Input(n, s) => {
+                if s.len() <= 5 && s.bytes().all(|b| b.is_ascii_digit()) {
+                    self.input = Some((n, s));
+                }
+                return Task::none();
+            }
+            CheckInput => {
+                if let Some((n, _)) = self.input {
+                    return iced::widget::operation::is_focused(format!("{n:?}"))
+                        .map(move |focused| InputFocus(n, focused));
+                }
+                return Task::none();
+            }
+            InputFocus(n, focused) => {
+                if !focused && self.input.as_ref().is_some_and(|(key, _)| *key == n) {
+                    return self.handle(CommitInput);
+                }
+                return Task::none();
+            }
+            CommitInput => {
+                if let Some((n, s)) = self.input.take() {
+                    if let Ok(v) = s.parse() {
+                        return self.update(Change(n, v));
+                    }
+                }
+                return Task::none();
+            }
+            Change(n, v) => {
+                self.input = None;
+                match n {
+                    Number::Width => self.ui.config.panel_width = v.clamp(280, 800),
+                    Number::History => {
+                        self.ui.config.set_history_count(v);
+                        self.ui.config.history_hidden = false;
+                    }
+                    Number::Threshold => {
+                        self.ui.config.low_threshold = v.min(100) as u8;
+                        self.refresh();
+                    }
+                    Number::Repeat => {
+                        self.ui.config.repeat_minutes = v.clamp(1, 10080);
+                        self.refresh();
+                    }
+                    Number::SettingsWidth => {
+                        self.ui.config.settings_width = v.clamp(360, 2200);
+                        resize = true;
+                    }
+                    Number::SettingsHeight => {
+                        self.ui.config.settings_height = v.clamp(240, 1800);
+                        resize = true;
+                    }
+                    Number::Logo => self.ui.config.logo_size = v.clamp(32, 256),
+                }
+            }
+            ResetAppearance => {
+                self.ui.config.reset_appearance();
+                self.ui.catalog = Arc::new(i18n::Catalog::load(&self.ui.config.language));
+                self.ui.reload_graphics();
+                self.input = None;
+                resize = true;
+            }
+            ResetDev => {
+                self.ui.config.reset_dev();
+                self.input = None;
+                resize = true;
+            }
+            LockWindowSize(v) => {
+                self.ui.config.lock_window_size = v;
+                resize = true;
+            }
+            ToggleHistory => {
+                self.ui.config.history_hidden = !self.ui.config.history_hidden;
+                if !self.ui.config.history_hidden {
+                    self.ui.history_start = Some(Instant::now());
+                }
+            }
+            DismissNotice(id) => {
+                notices::dismiss(&mut self.ui.config.history, id, Instant::now());
+                return Task::none();
+            }
+            _ => return Task::none(),
+        }
+        let save = self.commit();
+        if resize {
+            Task::batch([save, self.resize_settings()])
+        } else {
+            save
+        }
+    }
+}
