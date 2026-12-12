@@ -6,9 +6,10 @@ probe=$(mktemp -d "$HOME/.shinpi-plasma-test.XXXXXX")
 kwin_pid=
 shell_pid=
 app_pid=
+animated_pid=
 trace_pid=
 cleanup() {
-    for pid in "$trace_pid" "$app_pid" "$shell_pid" "$kwin_pid"; do
+    for pid in "$animated_pid" "$trace_pid" "$app_pid" "$shell_pid" "$kwin_pid"; do
         if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
     done
     grep -E "SHINPI-|get_layer_surface|set_anchor|set_margin|get_toplevel|panicked|error" "$probe/app.log" 2>/dev/null | tail -25 || true
@@ -80,14 +81,13 @@ activate() {
     dbus --dest "$service" --object-path "$object" --method org.kde.StatusNotifierItem.Activate 1150 775
 }
 rendered() {
-    # Require the panel to grow from the opening strip to a usable height.
-    grep -Eq 'zwlr_layer_surface_v1.*\.set_size\([0-9]+, 1\)' "$probe/$1" &&
-        grep -Eq 'zwlr_layer_surface_v1.*\.set_size\([0-9]+, [1-9][0-9]{2,}\)' "$probe/$1" &&
+    grep -Eq 'zwlr_layer_surface_v1.*\.set_size\([0-9]+, [1-9][0-9]{2,}\)' "$probe/$1" &&
         grep -Eq 'wl_surface[^.]*\.attach\(wl_buffer' "$probe/$1"
 }
 activate
 wait_for 'layer-shell popup' grep -Eq 'zwlr_layer_shell_v1.*get_layer_surface.*shinpi-devices' "$probe/app.log"
-wait_for 'expanded panel' rendered app.log
+wait_for 'default panel' rendered app.log
+grep -Eq 'zwlr_layer_surface_v1.*\.set_margin\([0-9]+, [0-9]+, 0, ' "$probe/app.log"
 sleep 0.5
 activate
 wait_for 'tray panel close' grep -Eq 'zwlr_layer_surface_v1.*\.destroy\(' "$probe/app.log"
@@ -105,5 +105,25 @@ if grep -Eq 'xdg_surface.*\.get_toplevel\(' "$probe/app.log"; then
     echo "Tray activation created a regular window" >&2
     exit 1
 fi
+if grep -Eq 'zwlr_layer_surface_v1.*\.set_size\([0-9]+, 1\)' "$probe/app.log"; then
+    echo "Default tray panel unexpectedly used a slide transition" >&2
+    exit 1
+fi
+
+# Exercise the opt-in path in a separate sandbox config without modifying the installed settings.
+flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --command=sh "$app" -ec '
+    XDG_CONFIG_HOME=$(mktemp -d)
+    export XDG_CONFIG_HOME
+    mkdir "$XDG_CONFIG_HOME/shinpi"
+    echo "{\"tray_animations\":true,\"history\":[{\"message\":\"Test\",\"at\":1}]}" > "$XDG_CONFIG_HOME/shinpi/config.json"
+    exec shinpi --window
+' > "$probe/animated.log" 2>&1 &
+animated_pid=$!
+wait_for 'animated tray panel' rendered animated.log
+wait_for 'full height including history' grep -Eq 'zwlr_layer_surface_v1.*\.set_size\(300, 228\)' "$probe/animated.log"
+grep -Eq 'zwlr_layer_surface_v1.*\.set_size\([0-9]+, 1\)' "$probe/animated.log"
+grep 'set_multiplier' "$probe/animated.log" | tail -3 || true
+kill -0 "$animated_pid"
+printf '%s\n' 'Plasma verified instant and animated tray opening with zero bottom margin'
 grep 'Papirus' "$probe/icons.log" | tail -12 || true
 printf '%s\n' 'Plasma rendered and reopened the tray panel without a taskbar window'

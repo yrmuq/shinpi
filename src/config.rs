@@ -21,6 +21,8 @@ pub struct Config {
     pub repeat_minutes: u32,
     pub panel_width: u32,
     pub panel_position: u8,
+    #[serde(skip_serializing_if = "is_false")]
+    pub tray_animations: bool,
     #[serde(rename = "history_enabled", skip_serializing)]
     legacy_history_enabled: Option<bool>,
     pub history_hidden: bool,
@@ -54,6 +56,7 @@ impl Default for Config {
             repeat_minutes: 60,
             panel_width: 300,
             panel_position: 0,
+            tray_animations: false,
             legacy_history_enabled: None,
             history_hidden: false,
             history_count: 3,
@@ -144,6 +147,7 @@ impl Config {
         self.colored_icon = defaults.colored_icon;
         self.panel_width = defaults.panel_width;
         self.panel_position = defaults.panel_position;
+        self.tray_animations = defaults.tray_animations;
         self.legacy_history_enabled = None;
         self.history_hidden = defaults.history_hidden;
         self.set_history_count(defaults.history_count);
@@ -436,6 +440,8 @@ mod tests {
         config.language = "Russian".into();
         config.panel_width = 450;
         config.panel_position = 8;
+        assert!(!config.tray_animations);
+        config.tray_animations = true;
         config.notifications = false;
         config.low_threshold = 42;
         config.repeat_minutes = 120;
@@ -468,6 +474,7 @@ mod tests {
         assert_eq!(restored.theme, "dark");
         assert_eq!(restored.panel_width, 450);
         assert_eq!(restored.panel_position, 8);
+        assert!(restored.tray_animations);
         assert_eq!(
             (
                 restored.settings_width,
@@ -483,6 +490,7 @@ mod tests {
         assert!(restored.theme.is_empty() && restored.language.is_empty());
         assert_eq!(restored.panel_width, 300);
         assert_eq!(restored.panel_position, 0);
+        assert!(!restored.tray_animations);
         assert!(!restored.notifications);
         assert_eq!((restored.low_threshold, restored.repeat_minutes), (42, 120));
         assert_eq!(restored.devices[0].name, "My mouse");

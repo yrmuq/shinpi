@@ -34,10 +34,21 @@ impl App {
             let _ = self.refresh.send(());
         }
     }
-    fn dismiss(&mut self) {
-        if let Some(surface) = self.ui.surface().filter(|_| !self.ui.closing()) {
-            self.ui.motion = Some(Motion::new(Transition::Close, surface.height(), 0));
+    fn dismiss(&mut self) -> Task<Message> {
+        let Some(id) = self.ui.panel.filter(|_| !self.ui.closing()) else {
+            return Task::none();
+        };
+        let animate = self.ui.config.tray_animations && self.backend != Backend::Wayland;
+        let height = if animate {
+            self.ui.surface().map_or(0, Layout::height)
+        } else {
+            0
+        };
+        self.ui.motion = Some(Motion::new(Transition::Close, height, 0));
+        if height == 0 && self.layer.is_none() {
+            return window::close(id);
         }
+        Task::none()
     }
 
     fn open_panel(&mut self, click: Option<(i32, i32)>) -> Task<Message> {
@@ -49,10 +60,7 @@ impl App {
         }
         self.last_toggle = Some(Instant::now());
         if self.ui.panel.is_some() {
-            if !self.ui.closing() {
-                self.dismiss();
-            }
-            return Task::none();
+            return self.dismiss();
         }
         if self
             .last_blur
@@ -68,25 +76,27 @@ impl App {
             self.screens = shell::x11_screens();
         }
         let layout = shell::layout(&self.ui.config, &self.screens, self.click);
+        let animate = self.ui.config.tray_animations && self.backend != Backend::Wayland;
         let (id, task) = match self.backend {
             Backend::Layer => (Id::unique(), Task::none()),
-            Backend::X11 => layout.cropped(1).open(self.backend),
-            Backend::Wayland => layout.open(self.backend),
+            Backend::X11 if animate => layout.cropped(1).open(self.backend),
+            _ => layout.open(self.backend),
         };
         self.ui.panel = Some(id);
         self.ui.layout = Some(layout);
-        self.ui.motion = (self.backend != Backend::Wayland)
-            .then(|| Motion::new(Transition::Open, 1, layout.height()));
+        self.ui.motion = animate.then(|| Motion::new(Transition::Open, 1, layout.height()));
         task
     }
 
     fn open_settings(&mut self) -> Task<Message> {
-        if !self.ui.pinned {
-            self.dismiss();
-        }
+        let dismiss = if self.ui.pinned {
+            Task::none()
+        } else {
+            self.dismiss()
+        };
         self.ui.reload_graphics();
         if let Some(id) = self.settings {
-            return Task::batch([window::minimize(id, false), window::gain_focus(id)]);
+            return Task::batch([dismiss, window::minimize(id, false), window::gain_focus(id)]);
         }
         let (w, h) = (
             self.ui.config.settings_width,
@@ -104,7 +114,7 @@ impl App {
             ..Default::default()
         });
         self.settings = Some(id);
-        task.discard()
+        Task::batch([dismiss, task.discard()])
     }
 
     fn resize_settings(&mut self) -> Task<Message> {
@@ -126,17 +136,26 @@ impl App {
     fn relayout(&mut self) -> Task<Message> {
         if let Some(id) = self.ui.panel.filter(|_| !self.ui.closing()) {
             let next = shell::layout(&self.ui.config, &self.screens, self.click);
-            if self.ui.layout != Some(next) {
+            let stop = !self.ui.config.tray_animations && self.ui.motion.is_some();
+            if self.ui.layout != Some(next) || stop {
                 let before = self.ui.surface();
                 let previous = self.ui.layout.replace(next);
-                if let Some(old) = before {
-                    if previous.is_some_and(|p| p.height() != next.height()) {
+                if !self.ui.config.tray_animations {
+                    // A bottom layer must finish presenting the click before changing its origin.
+                    self.ui.motion = before
+                        .filter(|old| {
+                            self.layer.is_some() && !next.top() && old.height() != next.height()
+                        })
+                        .map(|old| Motion::new(Transition::History, old.height(), next.height()));
+                } else if let (Some(old), Some(previous)) = (before, previous) {
+                    if previous.height() != next.height() {
                         let kind = if old.height() < next.devices {
                             Transition::Open
                         } else {
                             Transition::History
                         };
-                        self.ui.motion = Some(Motion::new(kind, old.height(), next.height()));
+                        self.ui.motion = (old.height() != next.height())
+                            .then(|| Motion::new(kind, old.height(), next.height()));
                     }
                 }
                 if self.layer.is_none() {
@@ -155,12 +174,9 @@ impl App {
             return Task::none();
         };
         let before = motion.height;
-        if self.backend == Backend::Wayland && motion.kind == Transition::Close {
-            motion.height = 0;
-            return window::close(id);
-        }
-        if motion.advance(Instant::now()) {
+        if !self.ui.config.tray_animations || motion.advance(Instant::now()) {
             if motion.kind == Transition::Close {
+                motion.height = 0;
                 // Retain the last view and palette until the compositor confirms destruction.
                 if self.layer.is_none() {
                     return window::close(id);
@@ -198,7 +214,7 @@ impl App {
                 );
             }
             match key {
-                Key::Named(Named::Escape) if !self.ui.pinned => self.dismiss(),
+                Key::Named(Named::Escape) if !self.ui.pinned => return self.dismiss(),
                 Key::Named(Named::Tab) => {
                     let n = controls.len();
                     self.ui.keyboard_index = Some(match self.ui.keyboard_index {
@@ -365,6 +381,11 @@ impl App {
     }
 
     fn commit(&mut self) -> Task<Message> {
+        self.update_tray();
+        self.save_and_relayout()
+    }
+
+    fn save_and_relayout(&mut self) -> Task<Message> {
         if let Err(e) = config::save(&self.ui.config) {
             self.error =
                 self.ui
@@ -374,7 +395,6 @@ impl App {
         } else if self.error.starts_with("[SHINPI-CONFIG-SAVE]") {
             self.error.clear();
         }
-        self.update_tray();
         self.relayout()
     }
 
@@ -458,7 +478,7 @@ impl App {
             }
             CheckBlur(id, at) => {
                 if self.ui.panel == Some(id) && self.last_blur == Some(at) && !self.ui.pinned {
-                    self.dismiss();
+                    return self.dismiss();
                 }
                 return Task::none();
             }
@@ -629,6 +649,7 @@ impl App {
                 self.ui.reload_graphics();
             }
             Tiles(v) => self.ui.config.tiles = v,
+            TrayAnimations(enabled) => self.ui.config.tray_animations = enabled,
             Position(i) => self.ui.config.panel_position = i.min(8) as u8,
             Orientation(i) => self.ui.config.tray_orientation = i.min(3) as u8,
             Colored(v) => self.ui.config.colored_icon = v,
@@ -739,6 +760,11 @@ impl App {
             }
             ToggleHistory => {
                 self.ui.config.history_hidden = !self.ui.config.history_hidden;
+                return self.save_and_relayout();
+            }
+            DismissNotice(id) if !self.ui.config.tray_animations => {
+                self.ui.config.history.retain(|n| n.id != id);
+                return self.save_and_relayout();
             }
             DismissNotice(id) => {
                 notices::dismiss(&mut self.ui.config.history, id, Instant::now());

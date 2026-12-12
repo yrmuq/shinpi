@@ -56,6 +56,7 @@ After switching to this build, you can remove old shinpi window rules manually i
 | Reset in Dev | Restore the default window dimensions, logo size, resize lock and automatic update checks. |
 | Reset at the bottom of General | Restore appearance defaults, including the history limit, and hide Dev; keep selected devices, notification rules and the update-check preference. |
 | Panel width and Recent notifications in General → Appearance | Set the panel width and the number of recent entries to keep. Lowering the limit discards older entries; `0` clears and disables history. |
+| Animations in General → Appearance | Select None (default) for instant changes or Tray panel to animate the panel and notification history. On Wayland without layer-shell, the desktop controls window transitions. |
 | Triangle | Toggle notification history. |
 | `×` on a notification | Dismiss the entry. |
 | Pin icon | Keep the panel open when it loses focus. |

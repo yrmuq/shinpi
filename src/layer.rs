@@ -1,6 +1,7 @@
 use super::*;
 use iced::{widget::space, Element, Theme};
 use iced_exwlshell::{redraw::Scope, shell::ShellReceiver};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::watch;
 
 type Snapshot = Option<Arc<Panel>>;
@@ -11,6 +12,9 @@ struct Renderer {
     sender: UnboundedSender<Message>,
     events: ShellReceiver,
     activation: Option<shell::Activation>,
+    fade: Option<shell::Fade>,
+    requested: Option<Layout>,
+    pending: Arc<AtomicBool>,
 }
 impl Renderer {
     fn update(&mut self, msg: Message) -> Task<Message> {
@@ -26,7 +30,17 @@ impl Renderer {
             }
         }
         if let Message::Frame(id) = msg {
-            return shell::next_frame(id, self.sender.clone());
+            let Some(p) = self.current.as_ref().filter(|p| p.panel == Some(id)) else {
+                return Task::none();
+            };
+            if p.motion.is_none() || self.pending.swap(true, Ordering::Relaxed) {
+                return Task::none();
+            }
+            let fade = self
+                .fade
+                .clone()
+                .filter(|_| p.motion.is_some_and(|m| m.kind != Transition::History));
+            return shell::next_frame(id, self.sender.clone(), fade, self.pending.clone());
         }
         let Message::Render(next) = msg else {
             let _ = self.sender.send(msg);
@@ -36,24 +50,37 @@ impl Renderer {
         self.current = next;
         let old_id = old.as_ref().and_then(|p| p.panel);
         let id = self.current.as_ref().and_then(|p| p.panel);
-        let layout = self.current.as_ref().and_then(|p| p.surface());
+        let done = |p: &Arc<Panel>| {
+            p.motion
+                .is_some_and(|m| m.kind == Transition::Close && m.height == 0)
+        };
+        let close = self.current.as_ref().is_some_and(done);
+        if old_id != id || close {
+            self.pending = Default::default();
+            self.requested = None;
+            if let Some(fade) = &mut self.fade {
+                fade.detach();
+            }
+        }
+        if close {
+            return match id {
+                Some(id) if !old.as_ref().is_some_and(done) => window::close(id),
+                _ => Task::none(),
+            };
+        }
+        let layout = self.current.as_ref().and_then(|p| {
+            self.fade
+                .as_ref()
+                .and_then(|f| f.apply(p))
+                .or_else(|| p.surface())
+        });
+        let previous = std::mem::replace(&mut self.requested, layout);
         if old_id != id {
             return id
                 .zip(layout)
                 .map_or_else(Task::none, |(id, layout)| layout.open_layer(id));
         }
         if let (Some(id), Some(layout)) = (id, layout) {
-            let done = |p: &Arc<Panel>| {
-                p.motion
-                    .is_some_and(|m| m.kind == Transition::Close && m.height == 0)
-            };
-            if self.current.as_ref().is_some_and(done) {
-                if !old.as_ref().is_some_and(done) {
-                    return window::close(id);
-                }
-                return Task::none();
-            }
-            let previous = old.and_then(|p| p.surface());
             if let Some(p) = previous.filter(|p| {
                 p.size() != layout.size() || p.anchor != layout.anchor || p.margin != layout.margin
             }) {
@@ -66,7 +93,9 @@ impl Renderer {
                 }
                 return layout.resize(Backend::Layer, id);
             }
-            return Task::done(Message::RedrawWindow(id));
+            if !self.pending.load(Ordering::Relaxed) {
+                return Task::done(Message::RedrawWindow(id));
+            }
         }
         Task::none()
     }
@@ -116,12 +145,16 @@ pub fn start(
                 let panel = rx.borrow_and_update().clone();
                 Some((panel, rx))
             });
+            let (activation, fade) = shell::protocols();
             (
                 Renderer {
                     current: None,
                     sender: sender.clone(),
                     events: events.clone(),
-                    activation: shell::activation_protocol(),
+                    activation,
+                    fade,
+                    requested: None,
+                    pending: Default::default(),
                 },
                 Task::run(changes, Message::Render),
             )

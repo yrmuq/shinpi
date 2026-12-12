@@ -84,6 +84,7 @@ enum Message {
     Colored(bool),
     Notifications(bool),
     Position(usize),
+    TrayAnimations(bool),
     ToggleHistory,
     DismissNotice(i32),
     Tab(usize),
@@ -187,8 +188,8 @@ struct Panel {
 impl Panel {
     fn surface(&self) -> Option<Layout> {
         self.layout.map(|l| match self.motion {
-            Some(m) => l.cropped(m.height.max(1)),
-            None => l,
+            Some(m) if m.height > 0 => l.cropped(m.height),
+            _ => l,
         })
     }
     fn closing(&self) -> bool {

@@ -580,6 +580,14 @@ impl App {
                 "Panel position",
                 self.choices(&shell::POSITIONS, c.panel_position as usize, M::Position)
             ),
+            self.field(
+                "Animations",
+                self.choices(
+                    &["None", "Tray panel"],
+                    usize::from(c.tray_animations),
+                    |i| M::TrayAnimations(i == 1)
+                )
+            ),
             self.number("Panel width, px", Number::Width, c.panel_width),
             self.number("Recent notifications", Number::History, c.history_count),
             iced::widget::rule::horizontal(1),

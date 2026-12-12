@@ -1,6 +1,10 @@
 use crate::{config::Config, Message};
 use iced::{window, Point, Size, Task};
 use iced_exwlshell::reexport::{Anchor, LayerSize, Margin, NewLayerShellSettings, OutputOption};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, OnceLock,
+};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{
     globals::registry_queue_init, protocol::wl_registry, Connection, Dispatch, QueueHandle,
@@ -30,10 +34,59 @@ impl Dispatch<wl_registry::WlRegistry, wayland_client::globals::GlobalListConten
 pub use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1 as Activation;
 wayland_client::delegate_noop!(Registry: ignore Activation);
 
-pub fn activation_protocol() -> Option<Activation> {
+use wayland_protocols::wp::alpha_modifier::v1::client::{
+    wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1 as AlphaSurface,
+    wp_alpha_modifier_v1::WpAlphaModifierV1 as AlphaManager,
+};
+wayland_client::delegate_noop!(Registry: ignore AlphaManager);
+wayland_client::delegate_noop!(Registry: ignore AlphaSurface);
+
+#[derive(Clone)]
+pub struct Fade {
+    manager: AlphaManager,
+    queue: QueueHandle<Registry>,
+    surface: Arc<OnceLock<AlphaSurface>>,
+}
+impl Fade {
+    fn attach(&self, surface: &WlSurface) {
+        self.surface
+            .get_or_init(|| self.manager.get_surface(surface, &self.queue, ()));
+    }
+
+    pub fn apply(&self, panel: &crate::Panel) -> Option<Layout> {
+        let alpha = self.surface.get()?;
+        let layout = panel.layout?;
+        let (height, opacity) = match panel.motion {
+            Some(m) if m.height > 0 => {
+                let line = iced::advanced::text::LineHeight::default().to_absolute(panel.font_size);
+                m.slide(layout.height(), line.0)
+            }
+            _ => (layout.height(), u32::MAX),
+        };
+        alpha.set_multiplier(opacity);
+        Some(layout.cropped(height))
+    }
+
+    pub fn detach(&mut self) {
+        if let Some(alpha) = std::mem::take(&mut self.surface).get() {
+            alpha.destroy();
+        }
+    }
+}
+
+pub fn protocols() -> (Option<Activation>, Option<Fade>) {
     let connection = iced_exwlshell::get_wlconnection();
-    let (globals, queue) = registry_queue_init::<Registry>(&connection).ok()?;
-    globals.bind(&queue.handle(), 1..=1, ()).ok()
+    let Ok((globals, queue)) = registry_queue_init::<Registry>(&connection) else {
+        return (None, None);
+    };
+    let queue = queue.handle();
+    let activation = globals.bind(&queue, 1..=1, ()).ok();
+    let fade = globals.bind(&queue, 1..=1, ()).ok().map(|manager| Fade {
+        manager,
+        queue,
+        surface: Default::default(),
+    });
+    (activation, fade)
 }
 
 fn with_surface(
@@ -60,7 +113,7 @@ fn with_surface(
 }
 
 // Pass the tray's one-shot activation token to the mapped layer without grabbing the keyboard.
-pub fn activate(id: window::Id, protocol: Activation, token: std::sync::Arc<str>) -> Task<Message> {
+pub fn activate(id: window::Id, protocol: Activation, token: Arc<str>) -> Task<Message> {
     with_surface(id, move |surface| {
         if let Some(surface) = surface {
             protocol.activate(token.to_string(), &surface);
@@ -72,36 +125,55 @@ pub fn activate(id: window::Id, protocol: Activation, token: std::sync::Arc<str>
 pub fn next_frame(
     id: window::Id,
     sender: tokio::sync::mpsc::UnboundedSender<Message>,
+    fade: Option<Fade>,
+    pending: Arc<AtomicBool>,
 ) -> Task<Message> {
     use wayland_client::{
         backend::{self, ObjectData, ObjectId},
         protocol::{wl_callback::WlCallback, wl_surface},
         Proxy,
     };
-    struct Frame(window::Id, tokio::sync::mpsc::UnboundedSender<Message>);
+    struct Frame {
+        id: window::Id,
+        sender: tokio::sync::mpsc::UnboundedSender<Message>,
+        pending: Arc<AtomicBool>,
+    }
+    impl Frame {
+        fn ready(&self) {
+            self.pending.store(false, Ordering::Relaxed);
+            let _ = self.sender.send(Message::Frame(self.id));
+        }
+    }
     impl ObjectData for Frame {
         fn event(
-            self: std::sync::Arc<Self>,
+            self: Arc<Self>,
             _: &backend::Backend,
             _: backend::protocol::Message<ObjectId, std::os::fd::OwnedFd>,
-        ) -> Option<std::sync::Arc<dyn ObjectData>> {
-            let _ = self.1.send(Message::Frame(self.0));
+        ) -> Option<Arc<dyn ObjectData>> {
+            self.ready();
             None
         }
         fn destroyed(&self, _: ObjectId) {}
     }
     with_surface(id, move |surface| {
+        let frame = Arc::new(Frame {
+            id,
+            sender,
+            pending,
+        });
         if let Some(surface) = surface {
-            let frame = std::sync::Arc::new(Frame(id, sender.clone()));
+            if let Some(fade) = fade {
+                fade.attach(&surface);
+            }
             if surface
-                .send_constructor::<WlCallback>(wl_surface::Request::Frame {}, frame)
+                .send_constructor::<WlCallback>(wl_surface::Request::Frame {}, frame.clone())
                 .is_ok()
             {
                 surface.commit();
                 return;
             }
         }
-        let _ = sender.send(Message::Frame(id));
+        frame.ready();
     })
 }
 
@@ -330,7 +402,7 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
     };
     let mut margin = Margin {
         top: 8,
-        bottom: 8,
+        bottom: 0,
         left: 8,
         right: 8,
     };
@@ -451,6 +523,27 @@ mod tests {
                 assert_eq!(full.cropped(short.height()).point, short.point);
                 assert_eq!(full.cropped(1).point, short.cropped(1).point);
                 assert_eq!(full.margin, short.margin);
+            }
+        }
+    }
+
+    #[test]
+    fn bottom_layer_touches_the_reserved_panel_with_or_without_history() {
+        let mut cfg = Config::default();
+        cfg.record_notice("test".into(), 0, true);
+        let screen = Screen {
+            id: 1,
+            origin: (0, 0),
+            size: (1280, 800),
+        };
+        for position in [0, 6, 7, 8] {
+            cfg.panel_position = position;
+            for hidden in [true, false] {
+                cfg.history_hidden = hidden;
+                let panel = layout(&cfg, &[screen], Some((1100, 780)));
+                assert!(!panel.top());
+                assert_eq!(panel.margin.bottom, 0);
+                assert_eq!(panel.cropped(1).margin.bottom, 0);
             }
         }
     }

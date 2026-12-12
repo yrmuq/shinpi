@@ -27,15 +27,29 @@ impl Motion {
         }
     }
 
-    // The first presented frame, not the tray click, starts the clock.
+    // Plasma limits travel to eight lines and fades taller windows during the slide.
+    pub fn slide(&self, height: u32, line: f32) -> (u32, u32) {
+        let travel = line.round() as u32 * 8;
+        if self.kind == Kind::History || height <= travel {
+            return (self.height, u32::MAX);
+        }
+        let visible = f64::from(self.height.min(height)) / f64::from(height);
+        let offset = (f64::from(travel) * (1. - visible)).round() as u32;
+        (
+            height - offset,
+            (visible * f64::from(u32::MAX)).round() as u32,
+        )
+    }
+
+    // Start the clock on the first presented frame.
     pub fn advance(&mut self, now: Instant) -> bool {
         let start = *self.started.get_or_insert(now);
-        let duration = if self.kind == Kind::Close { 0.16 } else { 0.20 };
-        let t = (now.saturating_duration_since(start).as_secs_f32() / duration).min(1.);
-        let eased = match self.kind {
-            Kind::Open => 1. - (1. - t).powi(3),
-            Kind::Close => t * t,
-            Kind::History => t * t * (3. - 2. * t),
+        // KWin Sliding Popups uses a 200 ms OutCubic timeline, reversed for dismissal.
+        let t = (now.saturating_duration_since(start).as_secs_f32() / 0.20).min(1.);
+        let eased = if self.to > self.from {
+            1. - (1. - t).powi(3)
+        } else {
+            t.powi(3)
         };
         self.height =
             (self.from as f32 + (self.to as f32 - self.from as f32) * eased).round() as u32;
@@ -58,9 +72,18 @@ mod tests {
         let mut close = Motion::new(Kind::Close, open.height, 0);
         close.advance(start);
         assert_eq!(close.height, open.height);
-        assert!(close.advance(start + Duration::from_millis(160)));
+        assert!(close.advance(start + Duration::from_millis(200)));
         assert_eq!(close.height, 0);
     }
+    #[test]
+    fn only_tall_windows_need_a_fade() {
+        let close = Motion::new(Kind::Close, 160, 0);
+        assert_eq!(close.slide(320, 16.), (256, 1 << 31));
+        assert_eq!(close.slide(160, 20.), (160, u32::MAX));
+        let history = Motion::new(Kind::History, 160, 320);
+        assert_eq!(history.slide(320, 16.), (160, u32::MAX));
+    }
+
     #[test]
     fn history_moves_both_ways() {
         for (from, to) in [(144, 232), (232, 144)] {
@@ -68,7 +91,7 @@ mod tests {
             let start = Instant::now();
             motion.advance(start);
             motion.advance(start + Duration::from_millis(100));
-            assert_eq!(motion.height, 188);
+            assert_eq!(motion.height, 221);
             assert!(motion.advance(start + Duration::from_millis(200)));
             assert_eq!(motion.height, to);
         }
