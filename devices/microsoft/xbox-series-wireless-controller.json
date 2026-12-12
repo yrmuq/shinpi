@@ -1,0 +1,16 @@
+{
+  "manufacturer": "Microsoft",
+  "model": "Xbox Series Wireless Controller",
+  "type": "Gamepad",
+  "protocol": "Xbox",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "Bluetooth",
+      "vid": "045E",
+      "pid": "0B13",
+      "usage_page": "0001",
+      "usage": "0005"
+    }
+  ]
+}

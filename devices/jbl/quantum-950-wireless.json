@@ -1,0 +1,23 @@
+{
+  "manufacturer": "JBL",
+  "model": "Quantum 950 Wireless",
+  "type": "Headset",
+  "protocol": "Quantum3",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "2127",
+      "usage_page": "FF12",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "2128",
+      "usage_page": "FF12",
+      "usage": "0001"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "manufacturer": "Kysona",
+  "model": "M600",
+  "type": "Mouse",
+  "protocol": "Compx",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F57C",
+      "usage_page": "FF02",
+      "usage": "0002"
+    },
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F57D",
+      "usage_page": "FF02",
+      "usage": "0002"
+    }
+  ]
+}

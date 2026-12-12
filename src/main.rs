@@ -9,6 +9,7 @@ mod layer;
 mod motion;
 mod notices;
 mod notify;
+mod protocols;
 mod shell;
 mod system;
 mod theme;
@@ -122,18 +123,22 @@ enum Event {
     NotificationTested(Result<u32, String>),
 }
 
-async fn scan() -> device::Scan {
+async fn scan(scanner: &mut hid::Scanner, manual: bool) -> device::Scan {
+    let mut worker = std::mem::take(scanner);
     let data = system::scan().await;
     match tokio::task::spawn_blocking(move || {
         let mut data = data;
-        hid::scan(&mut data);
+        worker.scan(&mut data, manual);
         data.devices
             .sort_by_key(|d| (d.name.to_lowercase(), d.source.clone(), d.id.clone()));
-        data
+        (data, worker)
     })
     .await
     {
-        Ok(data) => data,
+        Ok((data, worker)) => {
+            *scanner = worker;
+            data
+        }
         Err(e) => device::Scan {
             devices: vec![],
             warnings: vec![format!("[SHINPI-HID-SCAN] HID scan failed: {e}")],
@@ -213,7 +218,7 @@ struct App {
     screens: Vec<Screen>,
     scan: device::Scan,
     tray: ksni::Handle<tray::Tray>,
-    refresh: UnboundedSender<()>,
+    refresh: UnboundedSender<bool>,
     runtime: tokio::runtime::Handle,
     sender: UnboundedSender<Message>,
     pending_notifications: HashSet<String>,
@@ -248,7 +253,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if args.iter().any(|a| a == "--print-udev-rules") {
-        print!("{}", include_str!("../packaging/70-shinpi.rules"));
+        print!(
+            "{}",
+            include_str!(concat!(env!("OUT_DIR"), "/70-shinpi.rules"))
+        );
         return Ok(());
     }
     if args
@@ -271,7 +279,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|a| a == "--once") {
         println!(
             "{}",
-            serde_json::to_string_pretty(&runtime.block_on(scan())).map_err(|error| {
+            serde_json::to_string_pretty(
+                &runtime.block_on(scan(&mut hid::Scanner::default(), true))
+            )
+            .map_err(|error| {
                 catalog.failure(
                     "SHINPI-READINGS-OUTPUT",
                     "Could not encode device readings: {}",
@@ -316,24 +327,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         })?;
     let tx = sender.clone();
     runtime.spawn(async move {
+        let mut scanner = hid::Scanner::default();
+        let mut manual = false;
         loop {
             if tx.send(Message::Event(Event::Started)).is_err() {
                 break;
             }
-            let result = scan().await;
+            let result = scan(&mut scanner, manual).await;
             if tx
                 .send(Message::Event(Event::Scanned(result, now())))
                 .is_err()
             {
                 break;
             }
-            if matches!(
-                tokio::time::timeout(Duration::from_secs(60), refresh_rx.recv()).await,
-                Ok(None)
-            ) {
-                break;
+            manual = match tokio::time::timeout(Duration::from_secs(60), refresh_rx.recv()).await {
+                Ok(None) => break,
+                Ok(Some(force)) => force,
+                Err(_) => false,
+            };
+            while let Ok(force) = refresh_rx.try_recv() {
+                manual |= force;
             }
-            while refresh_rx.try_recv().is_ok() {}
         }
     });
     let font = theme::system_font();

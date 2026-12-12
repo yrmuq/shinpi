@@ -1,0 +1,23 @@
+{
+  "manufacturer": "Microsoft",
+  "model": "Xbox One Wireless Controller",
+  "type": "Gamepad",
+  "protocol": "Xbox",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "Bluetooth",
+      "vid": "045E",
+      "pid": "02E0",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "Bluetooth",
+      "vid": "045E",
+      "pid": "02FD",
+      "usage_page": "0001",
+      "usage": "0005"
+    }
+  ]
+}

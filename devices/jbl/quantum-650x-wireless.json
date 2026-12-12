@@ -1,0 +1,23 @@
+{
+  "manufacturer": "JBL",
+  "model": "Quantum 650X Wireless",
+  "type": "Headset",
+  "protocol": "Quantum3",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "213B",
+      "usage_page": "FF12",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "213D",
+      "usage_page": "FF12",
+      "usage": "0001"
+    }
+  ]
+}

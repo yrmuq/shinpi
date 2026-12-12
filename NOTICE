@@ -7,6 +7,19 @@ ui/icons/configure.svg and ui/icons/window-pin.svg are KDE Breeze icons,
 Copyright (C) 2014 Uri Herrera and others, LGPL-3.0-or-later.
 See ui/icons/COPYING.
 
-The battery acquisition code is independently implemented against Linux
-power_supply, BlueZ Battery1, UPower Device and device wire protocols.
-No third-party battery application source code is incorporated.
+Device compatibility research
+Shinpi's Rust battery readers are independently implemented. The HID and
+Bluetooth profiles and tests use device identifiers, protocol descriptions
+and hardware measurements documented by krisgfx9 and the BatteryHub
+contributors (Wireless Device Battery Monitor), revision
+1f964ae12d515db57d58ed150707927ab30bf7b9, reviewed 2026-12-12.
+https://github.com/krisgfx9/Wireless-Device-Battery-Monitor
+The upstream README specifies GPL-3.0-or-later. Some package metadata
+specifies GPL-3.0-only. No BatteryHub application source or binary is bundled.
+See devices/README.md for the protocol references and docs/devices.md for
+per-profile hardware evidence.
+
+Captured reports include the Zaopin Z2 Mini receiver and Audeze Maxwell
+for Xbox measurements documented by BatteryHub contributors and Galaxy
+Buds+ telemetry documented by GalaxyBudsClient contributors.
+https://github.com/timschneeb/GalaxyBudsClient

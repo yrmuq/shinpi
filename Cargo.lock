@@ -3207,6 +3207,7 @@ dependencies = [
  "resvg 0.51.0",
  "serde",
  "serde_json",
+ "socket2",
  "tokio",
  "ureq",
  "wayland-client",

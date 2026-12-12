@@ -1,0 +1,18 @@
+{
+  "manufacturer": "JBL",
+  "model": "Quantum 910 Wireless",
+  "type": "Headset",
+  "protocol": "Quantum",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/src/drivers/jbl.cpp",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "2088",
+      "usage_page": "FF13",
+      "usage": "0001",
+      "interface": 5
+    }
+  ]
+}

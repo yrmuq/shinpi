@@ -1,0 +1,16 @@
+{
+  "manufacturer": "SteelSeries",
+  "model": "Arctis 1 Wireless",
+  "type": "Headset",
+  "protocol": "Arctis1",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "1038",
+      "pid": "12B3",
+      "usage_page": "FF43",
+      "usage": "0202"
+    }
+  ]
+}

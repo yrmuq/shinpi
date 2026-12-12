@@ -1,0 +1,37 @@
+{
+  "manufacturer": "8BitDo",
+  "model": "SN30 Pro",
+  "type": "Gamepad",
+  "protocol": "EightBitDo",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "2DC8",
+      "pid": "6001",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "USB",
+      "vid": "2DC8",
+      "pid": "6101",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "Bluetooth",
+      "vid": "2DC8",
+      "pid": "6001",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "Bluetooth",
+      "vid": "2DC8",
+      "pid": "6101",
+      "usage_page": "0001",
+      "usage": "0005"
+    }
+  ]
+}

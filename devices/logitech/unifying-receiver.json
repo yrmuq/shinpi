@@ -1,0 +1,23 @@
+{
+  "manufacturer": "Logitech",
+  "model": "Unifying receiver",
+  "type": "Other",
+  "protocol": "HidppMulti",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "046D",
+      "pid": "C52B",
+      "usage_page": "FF00",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "046D",
+      "pid": "C532",
+      "usage_page": "FF00",
+      "usage": "0001"
+    }
+  ]
+}

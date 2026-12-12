@@ -97,7 +97,7 @@ async fn bluez(connection: &zbus::Connection, scan: &mut Scan) -> zbus::Result<(
     )
     .await?;
     let objects: Objects = proxy.call("GetManagedObjects", &()).await?;
-    for interfaces in objects.values() {
+    for (path, interfaces) in &objects {
         let Some(info) = interfaces.get("org.bluez.Device1") else {
             continue;
         };
@@ -125,6 +125,35 @@ async fn bluez(connection: &zbus::Connection, scan: &mut Scan) -> zbus::Result<(
             "input-gaming" => Kind::Gamepad,
             _ => Kind::from_name(&name),
         };
+        if flag(info, "Paired") == Some(true) {
+            let services = info
+                .get("UUIDs")
+                .and_then(|v| v.try_clone().ok())
+                .and_then(|v| Vec::<String>::try_from(v).ok())
+                .unwrap_or_default();
+            if let Some(result) = crate::protocols::earbuds::poll(connection, path, &services).await
+            {
+                match result {
+                    Ok(parts) => {
+                        for (part, reading) in ["L", "R", "Case"].into_iter().zip(parts) {
+                            if let Some(reading) = reading {
+                                let mut ear = Device::new(
+                                    format!("{key}:{part}"),
+                                    format!("{name} · {part}"),
+                                    Kind::Headset,
+                                    "Bluetooth RFCOMM",
+                                );
+                                ear.reading = reading;
+                                scan.insert(ear);
+                            }
+                        }
+                    }
+                    Err(e) => scan
+                        .warnings
+                        .push(format!("[SHINPI-RFCOMM] Bluetooth RFCOMM: {e}")),
+                }
+            }
+        }
         let mut device = Device::new(key, name, kind, "BlueZ");
         device.reading.percent = interfaces
             .get("org.bluez.Battery1")
@@ -257,6 +286,73 @@ pub async fn scan() -> Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zbus::ObjectPath;
+    struct Profiles;
+    #[zbus::interface(name = "org.bluez.ProfileManager1")]
+    impl Profiles {
+        fn register_profile(&self, path: ObjectPath<'_>, uuid: &str, options: Props) {
+            assert_eq!(path.as_str(), "/io/github/yrmuq/shinpi/Battery");
+            assert_eq!(uuid, GALAXY);
+            assert_eq!(string(&options, "Role"), "client");
+            assert_eq!(flag(&options, "AutoConnect"), Some(false));
+        }
+        fn unregister_profile(&self, _path: ObjectPath<'_>) {}
+    }
+    const GALAXY: &str = "2e73a4ad-332d-41fc-90e2-16bef06523f2";
+    const BUDS: &str = "/org/bluez/hci0/dev_00_01_02_03_04_05";
+    struct Buds;
+    #[zbus::interface(name = "org.bluez.Device1")]
+    impl Buds {
+        #[zbus(property)]
+        fn connected(&self) -> bool {
+            true
+        }
+        #[zbus(property)]
+        fn paired(&self) -> bool {
+            true
+        }
+        #[zbus(property)]
+        fn address(&self) -> &str {
+            "00:01:02:03:04:05"
+        }
+        #[zbus(property)]
+        fn name(&self) -> &str {
+            "Galaxy Buds+"
+        }
+        #[zbus(property, name = "UUIDs")]
+        fn uuids(&self) -> Vec<&str> {
+            vec![GALAXY]
+        }
+        async fn connect_profile(
+            &self,
+            #[zbus(header)] header: zbus::message::Header<'_>,
+            #[zbus(connection)] conn: &zbus::Connection,
+            uuid: &str,
+        ) -> zbus::fdo::Result<()> {
+            use std::{
+                io::Write,
+                os::{fd::OwnedFd, unix::net::UnixStream},
+            };
+            assert_eq!(uuid, GALAXY);
+            let (fd, mut peer) = UnixStream::pair().unwrap();
+            let fd = zbus::OwnedFd::from(OwnedFd::from(fd));
+            peer.write_all(&[
+                253, 27, 16, 97, 13, 0, 87, 84, 1, 0, 17, 101, 0, 0, 0, 3, 0, 34, 1, 4, 1, 4, 1, 0,
+                0, 0, 3, 0, 30, 85, 221,
+            ])
+            .unwrap();
+            conn.call_method(
+                header.sender().cloned(),
+                "/io/github/yrmuq/shinpi/Battery",
+                Some("org.bluez.Profile1"),
+                "NewConnection",
+                &(ObjectPath::try_from(BUDS).unwrap(), fd, Props::new()),
+            )
+            .await?;
+            Ok(())
+        }
+    }
+
     struct BluetoothDevice;
     #[zbus::interface(name = "org.bluez.Device1")]
     impl BluetoothDevice {
@@ -341,7 +437,7 @@ mod tests {
             .read_line(&mut address)
             .unwrap();
         tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let _server = zbus::connection::Builder::address(address.trim())
+            let server = zbus::connection::Builder::address(address.trim())
                 .name("org.bluez")
                 .name("org.freedesktop.UPower")
                 .serve_at("/", zbus::fdo::ObjectManager)
@@ -365,6 +461,21 @@ mod tests {
             assert_eq!(scan.devices[0].reading.text(), "25%");
             assert_eq!(scan.devices[1].reading.text(), "0%");
             assert_eq!(scan.devices[1].kind, Kind::Mouse);
+            server
+                .object_server()
+                .at("/org/bluez", Profiles)
+                .await
+                .unwrap();
+            server.object_server().at(BUDS, Buds).await.unwrap();
+            bluez(&client, &mut scan).await.unwrap();
+            assert!(scan.warnings.is_empty(), "{:?}", scan.warnings);
+            for (part, level) in [("L", 87), ("R", 84)] {
+                let id = format!("Bluetooth RFCOMM:bt:00:01:02:03:04:05:{part}");
+                assert_eq!(scan.find(&id).unwrap().reading.percent, Some(level));
+            }
+            assert!(scan
+                .find("Bluetooth RFCOMM:bt:00:01:02:03:04:05:Case")
+                .is_none());
         });
     }
     #[test]

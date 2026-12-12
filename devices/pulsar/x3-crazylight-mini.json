@@ -1,0 +1,31 @@
+{
+  "manufacturer": "Pulsar",
+  "model": "X3 CrazyLight Mini",
+  "type": "Mouse",
+  "protocol": "Pulsar",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "3710",
+      "pid": "5406",
+      "usage_page": "FF02",
+      "usage": "0002",
+      "shared": "Pulsar XS-1 mouse",
+      "identities": [
+        [
+          87,
+          19
+        ],
+        [
+          87,
+          20
+        ],
+        [
+          87,
+          102
+        ]
+      ]
+    }
+  ]
+}

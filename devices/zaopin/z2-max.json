@@ -1,0 +1,92 @@
+{
+  "manufacturer": "ZAOPIN",
+  "model": "Z2 Max",
+  "type": "Mouse",
+  "protocol": "Zaopin",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F517",
+      "usage_page": "FF02",
+      "usage": "0002",
+      "identities": [
+        [
+          7,
+          5
+        ]
+      ]
+    },
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F524",
+      "usage_page": "FF02",
+      "usage": "0002",
+      "shared": "CompX mouse",
+      "identities": [
+        [
+          7,
+          5
+        ]
+      ]
+    },
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F50D",
+      "usage_page": "FF02",
+      "usage": "0002",
+      "shared": "CompX mouse",
+      "identities": [
+        [
+          7,
+          5
+        ]
+      ]
+    },
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F527",
+      "usage_page": "FF02",
+      "usage": "0002",
+      "shared": "CompX mouse",
+      "identities": [
+        [
+          7,
+          5
+        ]
+      ]
+    },
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F526",
+      "usage_page": "FF02",
+      "usage": "0002",
+      "shared": "CompX mouse",
+      "identities": [
+        [
+          7,
+          5
+        ]
+      ]
+    },
+    {
+      "bus": "USB",
+      "vid": "3554",
+      "pid": "F50F",
+      "usage_page": "FF02",
+      "usage": "0002",
+      "shared": "CompX mouse",
+      "identities": [
+        [
+          7,
+          5
+        ]
+      ]
+    }
+  ]
+}

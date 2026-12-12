@@ -1,0 +1,19 @@
+{
+  "manufacturer": "MCHOSE",
+  "model": "G75 V2",
+  "type": "Keyboard",
+  "protocol": "Glw",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/src/drivers/mchose_keyboard.cpp",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "3837",
+      "pid": "3033",
+      "usage_page": "0001",
+      "usage": "0000",
+      "shared": "MCHOSE keyboard",
+      "product": "MCHOSE G75 V2 2.4G"
+    }
+  ]
+}

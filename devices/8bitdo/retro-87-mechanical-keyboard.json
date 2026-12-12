@@ -1,0 +1,25 @@
+{
+  "manufacturer": "8BitDo",
+  "model": "Retro 87 Mechanical Keyboard",
+  "type": "Keyboard",
+  "protocol": "Retro",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/docs/8bitdo_retro87.md",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "2DC8",
+      "pid": "202E",
+      "usage_page": "FFA0",
+      "usage": "0001",
+      "product": "8BitDo Retro 87 Adapter X"
+    },
+    {
+      "bus": "USB",
+      "vid": "2DC8",
+      "pid": "2028",
+      "usage_page": "FFA0",
+      "usage": "0001"
+    }
+  ]
+}

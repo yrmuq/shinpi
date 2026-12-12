@@ -1,0 +1,23 @@
+{
+  "manufacturer": "Logitech",
+  "model": "Nano receiver",
+  "type": "Other",
+  "protocol": "HidppMulti",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "046D",
+      "pid": "C534",
+      "usage_page": "FF00",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "046D",
+      "pid": "C52F",
+      "usage_page": "FF00",
+      "usage": "0001"
+    }
+  ]
+}

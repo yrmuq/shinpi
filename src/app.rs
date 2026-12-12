@@ -28,10 +28,10 @@ impl App {
         Subscription::batch(list)
     }
 
-    fn refresh(&mut self) {
+    fn refresh(&mut self, manual: bool) {
         if !self.busy {
             self.busy = true;
-            let _ = self.refresh.send(());
+            let _ = self.refresh.send(manual);
         }
     }
     fn dismiss(&mut self) -> Task<Message> {
@@ -68,7 +68,7 @@ impl App {
         {
             return Task::none();
         }
-        self.refresh();
+        self.refresh(false);
         self.ui.reload_graphics();
         self.click = click;
         self.ui.keyboard_index = None;
@@ -438,13 +438,13 @@ impl App {
                 return Task::none();
             }
             Refresh => {
-                self.refresh();
+                self.refresh(true);
                 return Task::none();
             }
             Settings => return self.open_settings(),
             Add => {
                 self.dialog = Some(Dialog::Add);
-                self.refresh();
+                self.refresh(true);
                 return self.open_settings();
             }
             Quit => return iced::exit(),
@@ -661,7 +661,7 @@ impl App {
             Colored(v) => self.ui.config.colored_icon = v,
             Notifications(v) => {
                 self.ui.config.notifications = v;
-                self.refresh();
+                self.refresh(false);
             }
             CheckUpdate => {
                 self.check_updates(false);
@@ -731,11 +731,11 @@ impl App {
                     }
                     Number::Threshold => {
                         self.ui.config.low_threshold = v.min(100) as u8;
-                        self.refresh();
+                        self.refresh(false);
                     }
                     Number::Repeat => {
                         self.ui.config.repeat_minutes = v.clamp(1, 10080);
-                        self.refresh();
+                        self.refresh(false);
                     }
                     Number::SettingsWidth => {
                         self.ui.config.settings_width = v.clamp(360, 2200);

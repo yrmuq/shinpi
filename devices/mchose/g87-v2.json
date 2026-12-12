@@ -1,0 +1,18 @@
+{
+  "manufacturer": "MCHOSE",
+  "model": "G87 V2",
+  "type": "Keyboard",
+  "protocol": "Glw",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "3837",
+      "pid": "3033",
+      "usage_page": "0001",
+      "usage": "0000",
+      "shared": "MCHOSE keyboard",
+      "product": "MCHOSE G87 V2 2.4G"
+    }
+  ]
+}

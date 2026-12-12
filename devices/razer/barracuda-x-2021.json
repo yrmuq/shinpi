@@ -1,0 +1,18 @@
+{
+  "manufacturer": "Razer",
+  "model": "Barracuda X (2021)",
+  "type": "Headset",
+  "protocol": "Avnera",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/src/drivers/razer_headset.cpp",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "1532",
+      "pid": "0536",
+      "usage_page": "FF00",
+      "usage": "0001",
+      "interface": 3
+    }
+  ]
+}

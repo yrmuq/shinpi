@@ -1,0 +1,23 @@
+{
+  "manufacturer": "JBL",
+  "model": "Quantum 850 Wireless",
+  "type": "Headset",
+  "protocol": "Quantum3",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "219A",
+      "usage_page": "FF12",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "0ECB",
+      "pid": "219B",
+      "usage_page": "FF12",
+      "usage": "0001"
+    }
+  ]
+}

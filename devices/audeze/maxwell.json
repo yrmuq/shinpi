@@ -1,0 +1,24 @@
+{
+  "manufacturer": "Audeze",
+  "model": "Maxwell",
+  "type": "Headset",
+  "protocol": "Race",
+  "verification": "upstream",
+  "evidence": "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/1f964ae12d515db57d58ed150707927ab30bf7b9/docs/audeze_maxwell.md",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "3329",
+      "pid": "4B19",
+      "usage_page": "FF13",
+      "usage": "0001"
+    },
+    {
+      "bus": "USB",
+      "vid": "3329",
+      "pid": "4B1A",
+      "usage_page": "FF13",
+      "usage": "0001"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "manufacturer": "MCHOSE",
+  "model": "S9 PRO",
+  "type": "Headset",
+  "protocol": "Blk",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "291D",
+      "pid": "385D",
+      "usage_page": "FF90",
+      "usage": "0001",
+      "shared": "MCHOSE wireless headset"
+    }
+  ]
+}

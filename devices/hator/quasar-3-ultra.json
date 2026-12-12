@@ -1,0 +1,16 @@
+{
+  "manufacturer": "HATOR",
+  "model": "Quasar 3 Ultra",
+  "type": "Mouse",
+  "protocol": "Compx",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "379A",
+      "pid": "0CEC",
+      "usage_page": "FF02",
+      "usage": "0002"
+    }
+  ]
+}

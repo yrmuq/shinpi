@@ -24,12 +24,22 @@ After switching to this build, you can remove old shinpi window rules manually i
 
 ## Features
 
-- Battery readings through Linux `power_supply`, BlueZ, UPower and selected HID receivers.
+- Battery readings through Linux `power_supply`, BlueZ, UPower, selected HID interfaces and Bluetooth RFCOMM.
 - Manual device selection, custom names and icons, and saved readings for disconnected devices.
 - A tray battery icon showing the lowest device level, with color, monochrome and orientation options.
 - Low-battery notifications with a configurable threshold and shared repeat interval.
 - Optional notification history and adjustable popup width.
 - English and Russian interfaces, automatic language selection, and system, light and dark themes.
+
+---
+
+## Supported Devices
+
+The [device catalog](docs/devices.md) lists models, receivers, connection modes and hardware verification status. Linux can report additional devices through system battery services. Shared receivers use a family name when they cannot identify the exact model.
+
+For supported, paired earbuds, Shinpi uses the advertised Bluetooth service to read separate left, right and case levels when available. This requires BlueZ to allow the profile connection. PlayStation controllers over Bluetooth need full input reports from a game or Steam. Shinpi leaves the input mode unchanged.
+
+After a missed HID response, automatic retries back off for up to five minutes. Use `Refresh` to retry immediately. MCHOSE GLW keyboards are polled every ten minutes to allow sleep. Saved readings remain visible during pauses and do not trigger alerts.
 
 ---
 
@@ -117,7 +127,7 @@ Packages are distributed through GitHub Releases; `shinpi` is not listed on Flat
 
 ### HID Access
 
-System battery sources work through the available kernel interfaces, BlueZ or UPower. Some supported HID receivers also need local device-access rules. If Diagnostics reports a permission error, export and install the rules, then reconnect the device:
+System battery sources work through the available kernel interfaces, BlueZ or UPower. Some supported HID receivers also need local device-access rules. If Diagnostics reports a permission error or you add a newly supported receiver, export the rules from the updated build, install them and reconnect the device. For Flatpak, use `flatpak run io.github.yrmuq.shinpi --print-udev-rules` for the export.
 
 ```sh
 ./Shinpi-x86_64.AppImage --print-udev-rules > 70-shinpi.rules
@@ -143,3 +153,5 @@ The application runs as a regular user. The rules use `uaccess` for the active l
 | `zbus` | [z-galaxy/zbus](https://github.com/z-galaxy/zbus) | `MIT` | Desktop and device D-Bus interfaces. |
 | `hidapi` | [ruabmbua/hidapi-rs](https://github.com/ruabmbua/hidapi-rs) | `BSD-3-Clause` | HID device access. |
 | `resvg` | [linebender/resvg](https://github.com/linebender/resvg) | `Apache-2.0 OR MIT` | Tray icon rasterization. |
+| BatteryHub | [krisgfx9/Wireless-Device-Battery-Monitor](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) | `GPL-3.0-or-later` (upstream README) | Device IDs, protocol research and hardware reports. |
+| `socket2` | [rust-lang/socket2](https://github.com/rust-lang/socket2) | `MIT OR Apache-2.0` | Bluetooth socket access. |

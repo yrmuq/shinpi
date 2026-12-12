@@ -1,0 +1,17 @@
+{
+  "manufacturer": "Razer",
+  "model": "Nari",
+  "type": "Headset",
+  "protocol": "Avnera",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "1532",
+      "pid": "051C",
+      "usage_page": "FF00",
+      "usage": "0001",
+      "interface": 5
+    }
+  ]
+}

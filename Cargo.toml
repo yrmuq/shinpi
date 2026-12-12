@@ -13,6 +13,7 @@ resolver = "2"
 
 [dependencies]
 hidapi = { version = "2.6.7", default-features = false, features = ["linux-native-basic-udev"] }
+socket2 = "0.6"
 ksni = "0.3"
 libc = "0.2"
 resvg = { version = "=0.51.0", default-features = false }
@@ -25,9 +26,13 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 raw-window-handle = "0.6"
 x11rb = { version = "0.13", features = ["randr"] }
 image = { version = "0.25", default-features = false, features = ["png", "webp"] }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
 zbus = "6"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[build-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [profile.release]
 lto = true

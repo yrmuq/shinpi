@@ -1,0 +1,23 @@
+{
+  "manufacturer": "Sony",
+  "model": "DualSense",
+  "type": "Gamepad",
+  "protocol": "DualSense",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "054C",
+      "pid": "0CE6",
+      "usage_page": "0001",
+      "usage": "0005"
+    },
+    {
+      "bus": "Bluetooth",
+      "vid": "054C",
+      "pid": "0CE6",
+      "usage_page": "0001",
+      "usage": "0005"
+    }
+  ]
+}

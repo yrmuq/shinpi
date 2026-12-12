@@ -1,0 +1,16 @@
+{
+  "manufacturer": "ATK",
+  "model": "N9 V2 Ultra",
+  "type": "Headset",
+  "protocol": "Blk",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "373B",
+      "pid": "12D6",
+      "usage_page": "FF90",
+      "usage": "0001"
+    }
+  ]
+}

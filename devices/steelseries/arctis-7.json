@@ -1,0 +1,23 @@
+{
+  "manufacturer": "SteelSeries",
+  "model": "Arctis 7",
+  "type": "Headset",
+  "protocol": "Arctis7",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "1038",
+      "pid": "1260",
+      "usage_page": "FF43",
+      "usage": "0202"
+    },
+    {
+      "bus": "USB",
+      "vid": "1038",
+      "pid": "12AD",
+      "usage_page": "FF43",
+      "usage": "0202"
+    }
+  ]
+}

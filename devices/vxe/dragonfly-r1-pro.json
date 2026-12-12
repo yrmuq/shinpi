@@ -1,0 +1,16 @@
+{
+  "manufacturer": "VXE",
+  "model": "Dragonfly R1 Pro",
+  "type": "Mouse",
+  "protocol": "Compx",
+  "verification": "experimental",
+  "receivers": [
+    {
+      "bus": "USB",
+      "vid": "373B",
+      "pid": "1272",
+      "usage_page": "FF02",
+      "usage": "0002"
+    }
+  ]
+}

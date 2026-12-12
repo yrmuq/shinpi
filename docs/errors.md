@@ -10,13 +10,19 @@
 | `SHINPI-HID` | The HID API could not initialize. |
 | `SHINPI-HID-ACCESS` | Device permissions prevented opening a HID receiver. |
 | `SHINPI-HID-COMPX-IDENTITY` | The CompX receiver returned an unsupported identity. |
+| `SHINPI-HID-INVALID` | A battery response failed a length, checksum, state or range check. |
+| `SHINPI-HID-OFFLINE` | The receiver explicitly reported a disconnected peripheral. |
 | `SHINPI-HID-OPEN` | A HID receiver could not be opened for a reason other than denied permissions. |
 | `SHINPI-HID-READ` | The battery query failed after opening a HID receiver. |
 | `SHINPI-HID-SCAN` | The background HID scanning task failed. |
+| `SHINPI-HID-SLEEP` | The device reported sleep or failed to return a battery reading on a live link. |
+| `SHINPI-HID-TIMEOUT` | No matching battery report arrived within the query deadline. |
+| `SHINPI-HID-UNSUPPORTED` | A device did not expose a supported battery feature. |
 | `SHINPI-INSTANCE` | The application could not acquire its instance lock. |
 | `SHINPI-LINK` | The desktop portal could not open a link. |
 | `SHINPI-NOTIFY` | The desktop notification service failed to send a notification. |
 | `SHINPI-READINGS-OUTPUT` | The device readings could not be encoded as JSON. |
+| `SHINPI-RFCOMM` | BlueZ could not open a supported earbud profile or return valid battery telemetry. |
 | `SHINPI-RUNTIME` | The background runtime could not start. |
 | `SHINPI-TRAY` | The StatusNotifier tray service could not start. |
 | `SHINPI-UPDATE-BODY` | The GitHub response body could not be read. |
