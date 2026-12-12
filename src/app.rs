@@ -68,14 +68,15 @@ impl App {
             self.screens = shell::x11_screens();
         }
         let layout = shell::layout(&self.ui.config, &self.screens, self.click);
-        let (id, task) = if self.layer.is_some() {
-            (Id::unique(), Task::none())
-        } else {
-            layout.cropped(1).open(self.backend)
+        let (id, task) = match self.backend {
+            Backend::Layer => (Id::unique(), Task::none()),
+            Backend::X11 => layout.cropped(1).open(self.backend),
+            Backend::Wayland => layout.open(self.backend),
         };
         self.ui.panel = Some(id);
         self.ui.layout = Some(layout);
-        self.ui.motion = Some(Motion::new(Transition::Open, 1, layout.height()));
+        self.ui.motion = (self.backend != Backend::Wayland)
+            .then(|| Motion::new(Transition::Open, 1, layout.height()));
         task
     }
 
@@ -154,6 +155,10 @@ impl App {
             return Task::none();
         };
         let before = motion.height;
+        if self.backend == Backend::Wayland && motion.kind == Transition::Close {
+            motion.height = 0;
+            return window::close(id);
+        }
         if motion.advance(Instant::now()) {
             if motion.kind == Transition::Close {
                 // Retain the last view and palette until the compositor confirms destruction.

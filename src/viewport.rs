@@ -12,6 +12,7 @@ use iced::{
 pub struct Viewport<'a> {
     children: [Element<'a, Message>; 2],
     geometry: PanelLayout,
+    fixed: bool,
     requested: f32,
     slide: bool,
     animate: Option<window::Id>,
@@ -55,16 +56,26 @@ impl Pointer {
     }
 }
 
+// In an ordinary Wayland window keep the header in place and scroll within the available space.
+fn fixed_heights(height: f32, geometry: PanelLayout, requested: f32) -> (f32, f32) {
+    let full = geometry.history as f32;
+    let history = full.min((height - 52.).max(0.));
+    let progress = ((requested - geometry.devices as f32) / full.max(1.)).clamp(0., 1.);
+    (height - (history * progress).round(), history)
+}
+
 impl<'a> Viewport<'a> {
     pub fn view(
         panel: &Panel,
         geometry: PanelLayout,
+        fixed: bool,
         devices: Element<'a, Message>,
         history: Element<'a, Message>,
     ) -> Element<'a, Message> {
         Element::new(Self {
             children: [devices, history],
             geometry,
+            fixed,
             requested: panel.motion.map_or(geometry.height(), |m| m.height.max(1)) as f32,
             slide: panel.motion.is_some_and(|m| m.kind != Transition::History),
             animate: panel
@@ -93,7 +104,7 @@ impl<'a> Viewport<'a> {
         let bounds = layout.bounds();
         let devices = layout.children().next().unwrap().bounds();
         let mut history = bounds;
-        if self.geometry.top() {
+        if self.fixed || self.geometry.top() {
             history.y = devices.y + devices.height;
             history.height = (bounds.height - history.y).max(0.);
         } else {
@@ -105,7 +116,7 @@ impl<'a> Viewport<'a> {
         tree.state.downcast_ref::<Pointer>().local(
             cursor,
             layout.bounds().height,
-            self.geometry.top(),
+            self.fixed || self.geometry.top(),
         )
     }
 }
@@ -134,14 +145,21 @@ impl Widget<Message, Theme, Renderer> for Viewport<'_> {
     ) -> layout::Node {
         let size = limits.max();
         tree.state.downcast_mut::<Pointer>().resized(self.requested);
-        let offsets = self.offsets(size.height);
-        let heights = [self.geometry.devices, self.geometry.history];
+        let (offsets, heights) = if self.fixed {
+            let (devices, history) = fixed_heights(size.height, self.geometry, self.requested);
+            ([0., size.height - history], [devices, history])
+        } else {
+            (
+                self.offsets(size.height),
+                [self.geometry.devices as f32, self.geometry.history as f32],
+            )
+        };
         let nodes = self
             .children
             .iter_mut()
             .enumerate()
             .map(|(i, child)| {
-                let dims = Size::new(size.width, heights[i] as f32);
+                let dims = Size::new(size.width, heights[i]);
                 child
                     .as_widget_mut()
                     .layout(
@@ -277,6 +295,18 @@ impl Widget<Message, Theme, Renderer> for Viewport<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ordinary_wayland_window_keeps_controls_visible() {
+        let mut cfg = crate::config::Config::default();
+        cfg.record_notice("test".into(), 0, true);
+        let geometry = crate::shell::layout(&cfg, &[], None);
+        let closed = geometry.devices as f32;
+        let open = geometry.height() as f32;
+        assert_eq!(fixed_heights(open, geometry, closed), (open, 88.));
+        assert_eq!(fixed_heights(open, geometry, open), (closed, 88.));
+        assert_eq!(fixed_heights(120., geometry, open), (52., 68.));
+    }
+
     #[test]
     fn stationary_pointer_tracks_the_header_in_both_directions() {
         for (before, after) in [(144., 232.), (232., 144.), (232., 207.)] {

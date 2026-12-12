@@ -67,7 +67,7 @@ impl Renderer {
     fn view(&self, id: Id) -> Element<'_, Message> {
         if let Some(p) = self.current.as_ref().filter(|p| p.panel == Some(id)) {
             if let Some(layout) = p.layout {
-                return p.panel_view(layout);
+                return p.panel_view(layout, false);
             }
         }
         space().into()

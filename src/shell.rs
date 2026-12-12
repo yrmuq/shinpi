@@ -222,7 +222,8 @@ impl Layout {
                 window::resize(id, self.size()),
                 window::move_to(id, self.point),
             ]),
-            Backend::Wayland => window::resize(id, self.size()),
+            // A regular Wayland window can keep its old buffer after a client resize.
+            Backend::Wayland => Task::none(),
         }
     }
 }

@@ -200,7 +200,7 @@ impl Panel {
             .into()
     }
 
-    pub fn panel_view(&self, layout: Layout) -> El<'_> {
+    pub fn panel_view(&self, layout: Layout, fixed: bool) -> El<'_> {
         let cfg = &self.config;
         let p = &self.palette;
         let i = usize::from(cfg.history_count > 0);
@@ -282,7 +282,7 @@ impl Panel {
         };
         let devices = container(column![header, list].spacing(4))
             .width(Fill)
-            .height(layout.devices as f32)
+            .height(Fill)
             .padding(8)
             .style(|_| frame(p.window, p.frame));
         let history: El = if layout.history > 0 {
@@ -346,7 +346,7 @@ impl Panel {
         } else {
             space().into()
         };
-        viewport::Viewport::view(self, layout, devices.into(), history)
+        viewport::Viewport::view(self, layout, fixed, devices.into(), history)
     }
 
     fn device(&self, d: &config::Selected, width: f32) -> El<'_> {
@@ -407,7 +407,7 @@ impl App {
                 .style(|_| container::background(color(self.ui.palette.window)))
                 .into()
         } else if let Some(layout) = self.ui.layout.filter(|_| self.ui.panel == Some(id)) {
-            self.ui.panel_view(layout)
+            self.ui.panel_view(layout, self.backend == Backend::Wayland)
         } else {
             space().into()
         }
