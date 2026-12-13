@@ -1,0 +1,28 @@
+profile: desktop
+name: Shinpi
+id: io.github.yrmuq.shinpi
+ecosystem: cargo
+architectures: [x86_64]
+formats: [appimage, flatpak]
+versions: [VERSION, Cargo.toml, Cargo.lock]
+inputs: [Cargo.toml, Cargo.lock, packaging/flatpak/io.github.yrmuq.shinpi.json]
+commands:
+  check: sh packaging/check.sh
+  appimage: export SHINPI_DEV_DRAFT=$([ "$CHANNEL" = stable ] && echo false || echo true) && cargo build --locked --package shinpi-tools && sh packaging/appimage/build.sh && sh packaging/appimage/check.sh
+  flatpak: |
+    if [ "$CHANNEL" = stable ]; then
+      sed -e '/^SIGN=/,/^fi$/d' -e '/^set --$/,/^fi$/d' -e 's/ \$SIGN / /' packaging/flatpak/build.sh > "$RUNNER_TEMP/unsigned.sh"
+      sh "$RUNNER_TEMP/unsigned.sh" "$ARCH" "$CHANNEL"
+    else
+      sh packaging/flatpak/build.sh "$ARCH" test
+    fi
+  test: sh packaging/tests/native-flatpak.sh "$CHANNEL"
+  upgrade: cargo build --locked --package shinpi-tools && sh packaging/flatpak/check.sh
+desktop:
+  title: shinpi-devices
+  manifest: packaging/flatpak/io.github.yrmuq.shinpi.json
+  remote: shinpi
+  key: shinpi.gpg
+  key_sha256: c8025a93ffb443cb59f197d98108dcc977e57365dc6b09c38330e54197e608db
+  url: https://yrmuq.github.io/shinpi/
+  config: shinpi/config.json
