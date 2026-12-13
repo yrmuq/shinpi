@@ -3,10 +3,10 @@
 ## Required Behavior
 
 - On Plasma Wayland with compatible layer-shell, never map a regular window for the tray panel, even briefly. Systems without layer-shell may show a taskbar entry.
-- Leave existing KWin window rules untouched. Tell users in the migration release that they can remove old shinpi rules manually.
+- Leave existing KWin window rules untouched. They may contain user customizations.
 
 - Do not build or publish aarch64 AppImage or Flatpak packages until that support is explicitly requested.
-- Keep the About attribution table limited to Component, Upstream and Integration Details, matching yoin's dev UI; the user explicitly excluded a License column.
+- Keep the About attribution table limited to Component, Upstream and Integration Details so the table fits the settings window.
 - Appearance Reset preserves devices, saved readings, notification timestamps, notification rules and the update-check preference, and applies the default history limit; Dev Reset restores window dimensions, logo size, the resize lock and automatic update checks.
 
 - Battery polling and low-charge notifications continue while all application windows are closed.
@@ -22,6 +22,8 @@
 - Keep the tray layer at a constant height as notifications change. Limit its input region to the visible area so unused space passes clicks through.
 
 ## Compatibility Workarounds
+
+- Flatpak can keep the old `kdeglobals` file after KDE replaces it. Use the Settings portal for live system colors across windows and the tray. Retain the file fallback until all supported desktops expose a usable color preference.
 
 - softbuffer 0.4.8 drops the alpha channel on Wayland. Keep ARGB8888 on both creation and resize until iced supports transparent software buffers upstream.
 

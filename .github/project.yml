@@ -8,16 +8,10 @@ versions: [VERSION, Cargo.toml, Cargo.lock]
 inputs: [Cargo.toml, Cargo.lock, packaging/flatpak/io.github.yrmuq.shinpi.json]
 commands:
   check: sh packaging/check.sh
-  appimage: export SHINPI_DEV_DRAFT=$([ "$CHANNEL" = stable ] && echo false || echo true) && cargo build --locked --package shinpi-tools && sh packaging/appimage/build.sh && sh packaging/appimage/check.sh
-  flatpak: |
-    if [ "$CHANNEL" = stable ]; then
-      sed -e '/^SIGN=/,/^fi$/d' -e '/^set --$/,/^fi$/d' -e 's/ \$SIGN / /' packaging/flatpak/build.sh > "$RUNNER_TEMP/unsigned.sh"
-      sh "$RUNNER_TEMP/unsigned.sh" "$ARCH" "$CHANNEL"
-    else
-      sh packaging/flatpak/build.sh "$ARCH" test
-    fi
+  appimage: sh packaging/appimage/build.sh && sh packaging/appimage/check.sh
+  flatpak: sh packaging/flatpak/build.sh "$ARCH" "$CHANNEL"
   test: sh packaging/tests/native-flatpak.sh "$CHANNEL"
-  upgrade: cargo build --locked --package shinpi-tools && sh packaging/flatpak/check.sh
+  upgrade: sh packaging/flatpak/check.sh
 desktop:
   title: shinpi-devices
   manifest: packaging/flatpak/io.github.yrmuq.shinpi.json

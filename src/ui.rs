@@ -104,7 +104,6 @@ impl Panel {
         }
     }
     pub fn reload_graphics(&mut self) {
-        self.palette = theme::system_palette(&self.config.theme);
         macro_rules! load {
             ($($name:literal),*) => {
                 $(

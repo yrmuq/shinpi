@@ -5,22 +5,22 @@ use Message::*;
 
 impl App {
     pub fn subscription(&self) -> Subscription<Message> {
-        let mut list = vec![
-            iced::event::listen_with(|event, _, id| match event {
-                iced::Event::Window(event) => Some(Window(id, event)),
-                iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                    key, modifiers, ..
-                }) => Some(Message::Key(id, key, modifiers.shift())),
-                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
-                    iced::mouse::Button::Left,
-                )) => Some(CheckInput),
-                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
-                    iced::mouse::Button::Left,
-                )) => Some(Release),
-                _ => None,
-            }),
-            iced::time::every(Duration::from_secs(2)).map(|_| ThemePoll),
-        ];
+        let mut list = vec![iced::event::listen_with(|event, _, id| match event {
+            iced::Event::Window(event) => Some(Window(id, event)),
+            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. }) => {
+                Some(Message::Key(id, key, modifiers.shift()))
+            }
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)) => {
+                Some(CheckInput)
+            }
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => {
+                Some(Release)
+            }
+            _ => None,
+        })];
+        if self.portal_palette.is_none() {
+            list.push(iced::time::every(Duration::from_secs(2)).map(|_| ThemePoll));
+        }
 
         // X11 resize events can coalesce and drop the last redraw of a transition.
         if self.backend == Backend::X11 && self.ui.motion.is_some_and(|m| m.height > 0) {
@@ -281,9 +281,19 @@ impl App {
         Task::none()
     }
 
+    fn selected_palette(&self) -> theme::UiPalette {
+        let choice = self.ui.config.theme.as_str();
+        if !matches!(choice, "light" | "dark") {
+            if let Some(palette) = &self.portal_palette {
+                return palette.clone();
+            }
+        }
+        theme::system_palette(choice, None)
+    }
+
     fn update_tray(&self) {
         let cfg = &self.ui.config;
-        let dark = theme::resolved(&cfg.theme, theme::system_dark()) == "dark";
+        let dark = self.ui.palette.window.is_dark();
         let icons = icons::tray(cfg.minimum(), cfg.tray_orientation, cfg.colored_icon, dark);
         let summary = if cfg.devices.is_empty() {
             self.ui.catalog.tr("Add devices")
@@ -578,8 +588,11 @@ impl App {
                 _ => return Task::none(),
             },
             Message::Key(id, k, shift) => return self.key(id, k, shift),
-            ThemePoll => {
-                let palette = theme::system_palette(&self.ui.config.theme);
+            ThemePoll | SystemPalette(_) => {
+                if let SystemPalette(portal) = msg {
+                    self.portal_palette = portal;
+                }
+                let palette = self.selected_palette();
                 let changed = self.ui.palette != palette;
                 self.ui.palette = palette;
                 if changed {
@@ -692,6 +705,7 @@ impl App {
             }
             Theme(i) => {
                 self.ui.config.theme = ["system", "light", "dark"][i.min(2)].into();
+                self.ui.palette = self.selected_palette();
                 self.ui.reload_graphics();
             }
             Tiles(v) => self.ui.config.tiles = v,
@@ -793,6 +807,7 @@ impl App {
             ResetAppearance => {
                 self.ui.config.reset_appearance();
                 self.ui.catalog = Arc::new(i18n::Catalog::load(&self.ui.config.language));
+                self.ui.palette = self.selected_palette();
                 self.ui.reload_graphics();
                 self.input = None;
                 resize = true;

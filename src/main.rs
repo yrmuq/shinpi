@@ -112,6 +112,7 @@ enum Message {
     Frame(Id),
     Tick,
     ThemePoll,
+    SystemPalette(Option<theme::UiPalette>),
 }
 
 #[derive(Clone, Debug)]
@@ -211,6 +212,7 @@ impl std::fmt::Debug for Panel {
 }
 
 struct App {
+    portal_palette: Option<theme::UiPalette>,
     backend: Backend,
     ui: Panel,
     settings: Option<Id>,
@@ -309,7 +311,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let (sender, commands) = unbounded_channel();
     let (refresh, mut refresh_rx) = unbounded_channel();
     let cfg = config::load();
-    let dark = theme::resolved(&cfg.theme, theme::system_dark()) == "dark";
+    let palette = theme::system_palette(&cfg.theme, None);
+    let dark = palette.window.is_dark();
     let tray = runtime
         .block_on(async {
             use ksni::TrayMethods;
@@ -327,6 +330,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|error| {
             catalog.failure("SHINPI-TRAY", "Could not start the tray service: {}", error)
         })?;
+    runtime.spawn(theme::portal::watch(sender.clone()));
     let tx = sender.clone();
     runtime.spawn(async move {
         let mut scanner = hid::Scanner::default();
@@ -389,6 +393,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             languages: Vec::new(),
             click: None,
             screens: vec![],
+            portal_palette: None,
             layer: layer.clone(),
             scan: Default::default(),
             ui: Panel {
@@ -400,7 +405,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 pinned: false,
                 config: cfg.clone(),
                 catalog: Arc::new(i18n::Catalog::load(&cfg.language)),
-                palette: theme::system_palette(&cfg.theme),
+                palette: palette.clone(),
                 graphics: HashMap::new(),
                 motion: None,
                 keyboard_index: None,

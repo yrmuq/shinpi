@@ -1,7 +1,9 @@
 // Copyright (C) 2026 yrmuq
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-pub fn resolved(choice: &str, system_dark: bool) -> &'static str {
+pub mod portal;
+
+fn resolved(choice: &str, system_dark: bool) -> &'static str {
     match choice {
         "light" => "light",
         "dark" => "dark",
@@ -36,38 +38,13 @@ pub fn kde_is_dark(text: &str) -> Option<bool> {
             background = value.to_string();
         }
     }
-    if !background.is_empty() {
-        let parts: Vec<i32> = background
-            .split(',')
-            .take(3)
-            .map(|p| p.trim().parse().ok())
-            .collect::<Option<_>>()?;
-        if parts.len() == 3 {
-            let luma =
-                0.2126 * parts[0] as f32 + 0.7152 * parts[1] as f32 + 0.0722 * parts[2] as f32;
-            return Some(luma < 128.0);
-        }
+    if let Some(color) = parse_rgb(&background) {
+        return Some(color.is_dark());
     }
     if !scheme.is_empty() {
         return Some(scheme.to_lowercase().contains("dark"));
     }
     None
-}
-
-pub fn system_dark() -> bool {
-    let path = crate::config::desktop_config_dir().join("kdeglobals");
-    if let Ok(text) = std::fs::read_to_string(&path) {
-        if let Some(dark) = kde_is_dark(&text) {
-            return dark;
-        }
-    }
-    let path = crate::config::home().join(".config").join("kdeglobals");
-    if let Ok(text) = std::fs::read_to_string(path) {
-        if let Some(dark) = kde_is_dark(&text) {
-            return dark;
-        }
-    }
-    false
 }
 
 pub struct UiFont {
@@ -176,7 +153,7 @@ pub struct Rgb {
     pub b: u8,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct UiPalette {
     pub window: Rgb,
     pub button: Rgb,
@@ -239,33 +216,29 @@ impl UiPalette {
 
     fn apply_text(&mut self, text: &str) {
         let map = ini_colors(text);
-        if let Some(color) = map.get(&("Colors:Window", "BackgroundNormal")) {
-            self.window = *color;
-        }
-        if let Some(color) = map.get(&("Colors:Window", "ForegroundNormal")) {
-            self.text = *color;
-        }
-        if let Some(color) = map.get(&("Colors:Button", "BackgroundNormal")) {
-            self.button = *color;
-        }
-        if let Some(color) = map
-            .get(&("Colors:Button", "ForegroundInactive"))
-            .or_else(|| map.get(&("Colors:Window", "ForegroundInactive")))
-        {
-            self.inactive = *color;
-        }
-        if let Some(color) = map
-            .get(&("Colors:Selection", "BackgroundNormal"))
-            .or_else(|| map.get(&("Colors:Button", "DecorationFocus")))
-        {
-            self.accent = *color;
-        }
-        if let Some(color) = map.get(&("Colors:Selection", "ForegroundNormal")) {
-            self.accent_text = *color;
-        }
+        self.apply_colors(|section, key| map.get(&(section, key)).copied());
         if let Some(color) = accent_color(text) {
-            self.accent = color;
+            self.set_accent(color);
         }
+    }
+
+    fn set_accent(&mut self, accent: Rgb) {
+        self.accent = accent;
+        self.outline = mix(accent, self.text, 0.15);
+    }
+
+    fn apply_colors(&mut self, color: impl Fn(&'static str, &'static str) -> Option<Rgb>) {
+        self.window = color("Colors:Window", "BackgroundNormal").unwrap_or(self.window);
+        self.text = color("Colors:Window", "ForegroundNormal").unwrap_or(self.text);
+        self.button = color("Colors:Button", "BackgroundNormal").unwrap_or(self.button);
+        self.inactive = color("Colors:Button", "ForegroundInactive")
+            .or_else(|| color("Colors:Window", "ForegroundInactive"))
+            .unwrap_or(self.inactive);
+        self.accent = color("Colors:Selection", "BackgroundNormal")
+            .or_else(|| color("Colors:Button", "DecorationFocus"))
+            .unwrap_or(self.accent);
+        self.accent_text =
+            color("Colors:Selection", "ForegroundNormal").unwrap_or(self.accent_text);
         *self = Self::from_parts(
             self.window,
             self.text,
@@ -278,6 +251,10 @@ impl UiPalette {
 }
 
 impl Rgb {
+    pub fn is_dark(self) -> bool {
+        0.2126 * self.r as f32 + 0.7152 * self.g as f32 + 0.0722 * (self.b as f32) < 128.0
+    }
+
     const fn new(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
     }
@@ -297,26 +274,27 @@ pub fn mix(base: Rgb, other: Rgb, bias: f32) -> Rgb {
     }
 }
 
-pub fn system_palette(choice: &str) -> UiPalette {
-    let dark = resolved(choice, system_dark()) == "dark";
-    let mut colors = UiPalette::builtin(dark);
+pub fn system_palette(choice: &str, preference: Option<bool>) -> UiPalette {
     let globals = read_kdeglobals();
-    if choice == "light" || choice == "dark" {
+    palette_from_globals(choice, preference, globals.as_deref())
+}
+
+fn palette_from_globals(
+    choice: &str,
+    preference: Option<bool>,
+    globals: Option<&str>,
+) -> UiPalette {
+    let file_dark = globals.and_then(kde_is_dark);
+    let dark = resolved(choice, preference.or(file_dark).unwrap_or_default()) == "dark";
+    let mut colors = UiPalette::builtin(dark);
+    if matches!(choice, "light" | "dark") || (preference.is_some() && preference != file_dark) {
         if let Some(text) = read_scheme(if dark { "BreezeDark" } else { "BreezeLight" }) {
             colors.apply_text(&text);
         }
-        if let Some(text) = globals.as_deref().and_then(accent_color) {
-            colors.accent = text;
-            colors = UiPalette::from_parts(
-                colors.window,
-                colors.text,
-                colors.button,
-                colors.inactive,
-                colors.accent,
-                colors.accent_text,
-            );
+        if let Some(color) = globals.and_then(accent_color) {
+            colors.set_accent(color);
         }
-    } else if let Some(text) = globals.as_deref() {
+    } else if let Some(text) = globals {
         if let Some(name) = scheme_name(text) {
             if let Some(file) = read_scheme(&name) {
                 colors.apply_text(&file);
@@ -459,6 +437,25 @@ mod tests {
         assert_eq!(kde_is_dark(text), Some(true));
         assert_eq!(resolved("system", true), "dark");
         assert_eq!(resolved("light", true), "light");
+    }
+
+    #[test]
+    fn portal_overrides_stale_files_only_in_system_mode() {
+        for (text, dark) in [
+            ("[Colors:Window]\nBackgroundNormal=12,23,34", true),
+            ("[Colors:Window]\nBackgroundNormal=234,235,236", false),
+        ] {
+            let background = |choice, preference| {
+                palette_from_globals(choice, preference, Some(text))
+                    .window
+                    .is_dark()
+            };
+            assert_eq!(background("system", None), dark);
+            assert_eq!(background("", Some(!dark)), !dark);
+            assert_eq!(background("system", Some(!dark)), !dark);
+            assert!(background("dark", Some(false)));
+            assert!(!background("light", Some(true)));
+        }
     }
 
     #[test]
