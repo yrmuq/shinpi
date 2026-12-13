@@ -23,6 +23,8 @@
 
 ## Compatibility Workarounds
 
+- Flatpak can keep the old `kdeglobals` file after KDE replaces it. Use the Settings portal for live system colors across windows and the tray. Retain the file fallback until all supported desktops expose a usable color preference.
+
 - softbuffer 0.4.8 drops the alpha channel on Wayland. Keep ARGB8888 on both creation and resize until iced supports transparent software buffers upstream.
 
 - iced_winit 0.14.1 ignores synchronous resize results on Wayland, stretching the previous buffer. Keep the local fix until upstream updates the viewport after programmatic resize.

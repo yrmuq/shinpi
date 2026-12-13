@@ -2,7 +2,7 @@
 set -eu
 channel=${1:?Flatpak channel required}
 app=io.github.yrmuq.shinpi
-sh packaging/tests/install-ci-tools.sh dbus-daemon weston xvfb xauth x11-utils
+sh packaging/tests/install-ci-tools.sh dbus-daemon weston xvfb xauth x11-utils python3-dbus-next python3-pil
 export FLATPAK_USER_DIR
 FLATPAK_USER_DIR=$(mktemp -d)
 trap 'find "$FLATPAK_USER_DIR" -depth -delete' EXIT
@@ -22,6 +22,8 @@ esac
 dbus-run-session -- sh shared-ci/desktop/gui.sh flatpak wayland "$app"
 dbus-run-session -- xvfb-run -a sh shared-ci/desktop/gui.sh flatpak x11 "$app"
 if [ "$channel" = test ]; then
+    XDG_SESSION_TYPE=x11 dbus-run-session -- xvfb-run -a /usr/bin/python3 \
+        packaging/tests/live-theme.py flatpak run --nosocket=wayland "$app"
     sh packaging/tests/install-ci-tools.sh kwin-wayland plasma-desktop papirus-icon-theme strace
     KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland \
         dbus-run-session -- sh packaging/tests/plasma-flatpak.sh
