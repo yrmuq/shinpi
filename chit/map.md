@@ -22,14 +22,10 @@
 - `packaging/` — desktop entry и правила `udev` для поддерживаемых HID.
 - `.github/workflows/` — вызовы общих процессов `yrmuq/.github` для проверок PR, черновиков dev, синхронизации, Trivy, стабильных выпусков и проверки установленных пакетов. Интеграция Plasma проверяется отдельно.
 - `renovate.json` — общий пресет обновлений зависимостей в main.
-- `packaging/release/`, `packaging/tools/src/flow.rs` — выбор версии, резервирование и публикация стабильной сборки с единым `SHA256SUMS`.
-- `packaging/security/` — проверка охвата Cargo.lock и применимости исправлений перед выпуском.
 - `packaging/tests/` — запуск пакетов в Wayland/X11, проверка Plasma и обновления через Gear Lever.
-- `.github/actions/`, `packaging/check.sh` — инструменты выпуска, Rust, кеши и проверки для CI.
-- `packaging/tools/src/{draft,checks,notes}.rs` — обновление черновика, контрольные суммы и метаданные пакетов, заметки к еженедельным релизам.
 - `packaging/appimage/` — сборка x86_64 AppImage, проверка стабильных метаданных zsync. Проверка состава и запуск в Wayland/X11 используют общие скрипты из `yrmuq/.github/desktop`.
-- `packaging/tools/tests/`, `tests/distribution.mjs` — проверка выпуска, стабильных пакетов и обработки результатов Trivy.
 - `assets/icon.svg`, `assets/logo.webp`, `assets/screenshot.webp` — значок приложения, копия логотипа и настоящий скриншот настроек для README.
 
-- `packaging/flatpak/` — сборка x86_64 в Freedesktop SDK, подпись, сохранение истории и проверка репозитория обновлений GitHub Pages.
-- `packaging/release/build.sh` — полная сборка x86_64 AppImage и Flatpak.
+- `packaging/flatpak/` — сборка x86_64 в Freedesktop SDK, проверка чтения данных, правил доступа и подписи. Подписание и публикацию выполняет общий процесс.
+- `.github/project.yml` — профиль desktop, команды сборки и проверок, привязка ключа Flatpak, канал обновлений и расположение версий.
+- `packaging/check.sh` — локальные проверки Rust и скриптов. Проверки релизов, черновиков и Trivy находятся в общем репозитории.

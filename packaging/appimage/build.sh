@@ -6,9 +6,8 @@ set -eu
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)"
 PACK="$ROOT/packaging/appimage"
 APPDIR="$PACK/build/AppDir"
-CACHE="$PACK/build/cache"
 DIST="$ROOT/dist"
-mkdir -p "$CACHE" "$DIST"
+mkdir -p "$DIST"
 
 test -r shared-ci/desktop/excluded-library.sh || { echo "Missing shared desktop CI scripts" >&2; exit 1; }
 ARCH=$(uname -m)
@@ -16,16 +15,6 @@ case "$ARCH" in
     x86_64) ;;
     *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
-TOOL="$CACHE/appimagetool-x86_64.AppImage"
-TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
-TOOL_SHA="e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03"
-if [ ! -s "$TOOL" ] || ! echo "$TOOL_SHA  $TOOL" | sha256sum -c - >/dev/null 2>&1; then
-    curl -fL --retry 3 -o "$TOOL.part" "$TOOL_URL"
-    echo "$TOOL_SHA  $TOOL.part" | sha256sum -c -
-    mv "$TOOL.part" "$TOOL"
-fi
-chmod +x "$TOOL"
-
 cd "$ROOT"
 cargo build --locked --release
 BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/shinpi"
@@ -78,15 +67,4 @@ rsvg-convert -w 256 -h 256 "$APPDIR/shinpi.svg" -o "$APPDIR/shinpi.png"
 cp "$APPDIR/shinpi.png" "$APPDIR/.DirIcon"
 cp "$APPDIR/shinpi.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/shinpi.svg"
 
-OUT="$DIST/Shinpi-$ARCH.AppImage"
-update_info=$(sh "$PACK/update-info.sh" "$ARCH")
-# zsyncmake writes its output in the working directory.
-cd "$DIST"
-if [ -z "$update_info" ]; then
-    rm -f "$OUT.zsync"
-    APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$TOOL" --no-appstream "$APPDIR" "$OUT"
-else
-    APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$ARCH" "$TOOL" --no-appstream \
-        -u "$update_info" "$APPDIR" "$OUT"
-fi
-chmod +x "$OUT"
+sh shared-ci/desktop/appimage.sh "$APPDIR"

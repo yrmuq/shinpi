@@ -12,7 +12,7 @@
 
 ---
 
-`shinpi` is a Linux tray application for checking device battery levels in one place. The development build uses Rust, `iced` and `iced_exwlshell` with software rendering. On KDE Plasma Wayland with layer-shell v4 or newer, the tray panel and its history share one layer surface. Settings open in a regular window. On X11 or Wayland without compatible layer-shell support, the desktop may show a taskbar entry for the panel.
+`shinpi` is a Linux tray application for checking device battery levels in one place. It uses Rust, `iced` and `iced_exwlshell` with software rendering. On KDE Plasma Wayland with layer-shell v4 or newer, the tray panel and its history share one layer surface. Settings open in a regular window. On X11 or Wayland without compatible layer-shell support, the desktop may show a taskbar entry for the panel.
 
 After switching to this build, you can remove old shinpi window rules manually in KDE System Settings. shinpi no longer modifies KWin rules.
 
@@ -107,11 +107,11 @@ Changing the notification toggle, threshold or repeat interval requests a fresh 
 | `AppImage` | ✅ | ✅ |
 | `Flatpak` | ✅ | ✅ |
 
-### Release scheme
+### Release Scheme
 
-Stable `X.Y.0` releases ship feature development. Stable `X.Y.Z` releases with `Z > 0` ship dependency and security updates weekly when source changes are available. Each stable release provides a combined `SHA256SUMS` manifest.
+Stable `X.Y.0` releases ship feature development. Stable `X.Y.Z` releases with `Z > 0` deliver eligible weekly dependency and security updates or explicitly requested fixes. Each stable release provides a combined `SHA256SUMS` manifest.
 
-Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest) or browse [all releases](https://github.com/yrmuq/shinpi/releases). The `dev` draft contains development builds.
+Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest) or browse [all releases](https://github.com/yrmuq/shinpi/releases). Development builds are kept in a private draft.
 
 ### AppImage
 
