@@ -16,6 +16,7 @@ pub struct Config {
     pub language: String,
     pub tray_orientation: u8,
     pub colored_icon: bool,
+    pub autostart: bool,
     pub notifications: bool,
     pub low_threshold: u8,
     pub repeat_minutes: u32,
@@ -55,6 +56,7 @@ impl Default for Config {
             language: String::new(),
             tray_orientation: 2,
             colored_icon: true,
+            autostart: true,
             notifications: true,
             low_threshold: 15,
             repeat_minutes: 60,
@@ -144,12 +146,26 @@ impl Config {
         self.set_history_count(count);
     }
 
+    pub fn set_notifications(&mut self, enabled: bool) {
+        self.notifications = enabled;
+        if !enabled {
+            self.history.clear();
+        }
+    }
+
+    pub fn history_enabled(&self) -> bool {
+        self.notifications && self.history_count > 0
+    }
+
     pub fn set_history_count(&mut self, count: u32) {
         self.history_count = count.min(notices::LIMIT as u32);
         notices::trim(&mut self.history, self.history_count as usize);
     }
 
     pub fn record_notice(&mut self, message: String, at: u64, test: bool) -> bool {
+        if !self.notifications {
+            return false;
+        }
         notices::push(
             &mut self.history,
             self.history_count as usize,
@@ -327,9 +343,90 @@ pub fn save(config: &Config) -> std::io::Result<()> {
     fs::rename(temporary, config_dir().join("config.json"))
 }
 
+pub fn autostart_path() -> PathBuf {
+    desktop_config_dir().join("autostart/io.github.yrmuq.shinpi.desktop")
+}
+
+fn launch_command() -> std::io::Result<String> {
+    if in_flatpak() || std::env::var_os("FLATPAK_ID").is_some() {
+        return Ok("flatpak run io.github.yrmuq.shinpi".into());
+    }
+    let exe = match std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_exe()?,
+    };
+    let path = exe
+        .to_str()
+        .filter(|s| !s.contains(['\n', '\r']))
+        .ok_or_else(|| std::io::Error::other("Invalid executable path"))?;
+    let mut quoted = String::new();
+    for ch in path.chars() {
+        match ch {
+            '\\' => quoted.push_str(r"\\\\"),
+            '"' | '$' | '`' => {
+                quoted.push_str(r"\\");
+                quoted.push(ch);
+            }
+            '%' => quoted.push_str("%%"),
+            _ => quoted.push(ch),
+        }
+    }
+    Ok(format!("\"{quoted}\""))
+}
+
+pub fn apply_autostart(enabled: bool, path: &std::path::Path) -> std::io::Result<()> {
+    if !enabled {
+        return match fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
+    }
+    let command = launch_command()?;
+    let entry = format!("[Desktop Entry]\nType=Application\nName=shinpi\nExec={command}\nIcon=io.github.yrmuq.shinpi\nTerminal=false\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\n");
+    if fs::read_to_string(path).is_ok_and(|s| s == entry) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, entry)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_defaults_on_and_respects_saved_choices() {
+        let mut cfg: Config = serde_json::from_str("{}").unwrap();
+        assert!(cfg.autostart && cfg.history_enabled());
+        cfg.autostart = false;
+        cfg.notifications = false;
+        let restored: Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert!(!restored.autostart && !restored.history_enabled());
+        let dir = std::env::temp_dir().join(format!("shinpi-startup-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("shinpi.desktop");
+        apply_autostart(true, &path).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("\nExec="));
+        apply_autostart(false, &path).unwrap();
+        assert!(!path.exists());
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn switching_off_erases_history_but_keeps_limits_and_blocks_tests() {
+        let mut cfg = Config::default();
+        cfg.set_history_count(7);
+        assert!(cfg.record_notice("battery".into(), 1, false));
+        cfg.set_notifications(false);
+        assert!(!cfg.record_notice("test".into(), 2, true));
+        assert!(!cfg.record_notice("late".into(), 3, false));
+        assert!(!cfg.history_enabled());
+        cfg.set_notifications(true);
+        assert!(cfg.history_enabled() && cfg.history.is_empty());
+        assert_eq!(cfg.history_count, 7);
+    }
 
     #[test]
     fn panel_preferences_migrate_once_and_snap_to_supported_values() {
@@ -483,7 +580,7 @@ mod tests {
         config.panel_position = 8;
         assert!(!config.tray_animations);
         config.tray_animations = true;
-        config.notifications = false;
+        config.autostart = false;
         config.low_threshold = 42;
         config.repeat_minutes = 120;
         let mut device = Device::new("mouse".into(), "My mouse".into(), Kind::Mouse, "UPower");
@@ -532,7 +629,8 @@ mod tests {
         assert_eq!((restored.panel_scale, restored.tile_columns), (100, 3));
         assert_eq!(restored.panel_position, 0);
         assert!(!restored.tray_animations);
-        assert!(!restored.notifications);
+        assert!(!restored.autostart);
+        assert!(restored.notifications);
         assert_eq!((restored.low_threshold, restored.repeat_minutes), (42, 120));
         assert_eq!(restored.devices[0].name, "My mouse");
         assert_eq!(restored.devices[0].reading.percent, Some(10));

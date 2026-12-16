@@ -48,7 +48,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-iced_winit 0.14.1
+iced_winit 0.14.1 and iced_tiny_skia 0.14.1
 https://github.com/iced-rs/iced
 Shinpi handles the physical size returned by synchronous window resize requests.
 

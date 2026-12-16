@@ -84,6 +84,7 @@ enum Message {
     Tiles(bool),
     Orientation(usize),
     Colored(bool),
+    Autostart(bool),
     Notifications(bool),
     Position(usize),
     TrayAnimations(bool),
@@ -121,8 +122,8 @@ enum Event {
     Scanned(device::Scan, u64),
     UpdateChecked(Result<Option<String>, updates::Failure>),
     LinkOpened(Result<(), String>),
-    Notified(String, u64, String, Result<(), String>),
-    NotificationTested(Result<u32, String>),
+    Notified(u64, String, u64, String, Result<(), String>),
+    NotificationTested(u64, Result<u32, String>),
 }
 
 async fn scan(scanner: &mut hid::Scanner, manual: bool) -> device::Scan {
@@ -223,8 +224,10 @@ struct App {
     scan: device::Scan,
     tray: ksni::Handle<tray::Tray>,
     refresh: UnboundedSender<bool>,
+    notification_tasks: tokio::task::JoinSet<()>,
     runtime: tokio::runtime::Handle,
     sender: UnboundedSender<Message>,
+    notification_epoch: u64,
     pending_notifications: HashSet<String>,
     notification_error: Option<String>,
     notification_test: Option<Result<u32, String>>,
@@ -310,7 +313,20 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let backend = shell::backend();
     let (sender, commands) = unbounded_channel();
     let (refresh, mut refresh_rx) = unbounded_channel();
-    let cfg = config::load();
+    let mut cfg = config::load();
+    if !cfg.notifications && !cfg.history.is_empty() {
+        cfg.history.clear();
+        config::save(&cfg)
+            .map_err(|e| catalog.failure("SHINPI-CONFIG-SAVE", "Could not save settings: {}", e))?;
+    }
+    if cfg.autostart {
+        if let Err(e) = config::apply_autostart(true, &config::autostart_path()) {
+            eprintln!(
+                "{}",
+                catalog.failure("SHINPI-AUTOSTART", "Could not write autostart: {}", e)
+            );
+        }
+    }
     let palette = theme::system_palette(&cfg.theme, None);
     let dark = palette.window.is_dark();
     let tray = runtime
@@ -412,8 +428,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
             tray: tray.clone(),
             refresh: refresh.clone(),
+            notification_tasks: Default::default(),
             runtime: handle.clone(),
             sender: sender.clone(),
+            notification_epoch: 0,
             pending_notifications: Default::default(),
             notification_error: None,
             notification_test: None,

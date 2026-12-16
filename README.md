@@ -54,8 +54,8 @@ After a missed HID response, automatic retries back off for up to five minutes. 
 | Icon theme in General → Appearance | Choose `Colored` or `Monochrome` for the tray battery icon. |
 | Panel position in General → Appearance | Follow the nearest screen edge at the tray click or select a corner or edge midpoint. Automatic placement defaults to the bottom right without usable coordinates. On Wayland without layer-shell the compositor chooses the position. |
 | `Add` | Choose a discovered device to display. |
-| Pencil in Settings | Change a device's name and icon. |
-| Red `×` in Settings | Remove a device from the panel. |
+| Pencil in Devices | Edit a device’s name and icon. Save applies changes. Click the top-right `×` or outside the editor to discard changes. |
+| Red `×` on a device row | Remove a device from the panel. |
 | Diagnostics in Settings → Devices | View source, access and notification errors in separate cards; close with the top-right `×`. |
 | Open About | Check the latest stable version automatically when enabled; otherwise use `Check for updates` beside the version. Open the release page when an update is available. |
 | Five quick clicks on the About logo | Show or hide Dev. The default window size is 600 × 650. Window dimensions, logo size, resize lock and Dev visibility are saved automatically. |
@@ -67,7 +67,9 @@ After a missed HID response, automatic retries back off for up to five minutes. 
 | Reset at the bottom of General | Restore appearance defaults, including the history limit, and hide Dev; keep selected devices, notification rules and the update-check preference. |
 | Panel size in General → Appearance | Scale the tray panel and notifications from 75% to 150% in 5% steps. The default is 100%. Existing panel widths are converted to the nearest supported scale using 300 px as the baseline. |
 | Tiles per row in General → Appearance | Choose 3 to 6 columns in Tiles mode (default 3). Each tile is 92 × 92 at 100%. Empty slots keep the full width available for notifications. |
-| Recent notifications in General → Appearance | Set the number of recent entries to keep. Lowering the limit discards older entries; `0` clears and disables history. |
+| Start with KDE in General | Launch at login. Enabled by default. |
+| Enable notifications in General → Notifications | Switch off to stop desktop notifications, hide the triangle and erase local history. Test notifications are disabled too. |
+| Recent notifications in General → Notifications | Set the number of recent entries to keep. Lowering the limit discards older entries; `0` clears and disables history. |
 | Animations in General → Appearance | Select None (default) for instant changes or Tray panel to animate the panel and notification history. On Wayland without layer-shell, the desktop controls window transitions. |
 | Triangle | Toggle notification history. |
 | `×` on a notification | Dismiss the entry. |
@@ -149,6 +151,7 @@ The application runs as a regular user. The rules use `uaccess` for the active l
 | --- | --- | --- | --- |
 | Breeze icons | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Bundled gear and pin icons. |
 | `iced` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Interface and window management. |
+| `iced_tiny_skia` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Text clipping in scrollable menus. |
 | `iced_winit` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Synchronous window resizing on Wayland. |
 | `iced_exwlshell` | [waycrate/exwlshelleventloop](https://github.com/waycrate/exwlshelleventloop) | `MIT` | Wayland tray panel. |
 | `tiny-skia` | [RazrFalcon/tiny-skia](https://github.com/RazrFalcon/tiny-skia) | `BSD-3-Clause` | Software rendering. |

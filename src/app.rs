@@ -223,7 +223,7 @@ impl App {
     fn key(&mut self, id: Id, key: Key, shift: bool) -> Task<Message> {
         if self.ui.panel == Some(id) {
             let mut controls = vec![];
-            if self.ui.config.history_count > 0 {
+            if self.ui.config.history_enabled() {
                 controls.push(ToggleHistory);
             }
             controls.extend([Settings, Pin]);
@@ -343,13 +343,18 @@ impl App {
                     if self.pending_notifications.insert(id.clone()) {
                         let tx = self.sender.clone();
                         let title = self.ui.catalog.tr("Low device battery");
-                        self.runtime.spawn(async move {
-                            let result = notify::send(&title, &message)
-                                .await
-                                .map(|_| ())
-                                .map_err(|e| e.to_string());
-                            let _ = tx.send(Event(Notified(id, at, message, result)));
-                        });
+                        let epoch = self.notification_epoch;
+                        while self.notification_tasks.try_join_next().is_some() {}
+                        self.notification_tasks.spawn_on(
+                            async move {
+                                let result = notify::send(&title, &message)
+                                    .await
+                                    .map(|_| ())
+                                    .map_err(|e| e.to_string());
+                                let _ = tx.send(Event(Notified(epoch, id, at, message, result)));
+                            },
+                            &self.runtime,
+                        );
                     }
                 }
                 self.scan = result;
@@ -358,7 +363,10 @@ impl App {
                 }
                 return changed;
             }
-            Notified(id, at, message, result) => {
+            Notified(epoch, id, at, message, result) => {
+                if epoch != self.notification_epoch {
+                    return false;
+                }
                 self.pending_notifications.remove(&id);
                 match result {
                     Ok(()) => {
@@ -372,7 +380,10 @@ impl App {
                     Err(e) => self.notification_error = Some(e),
                 }
             }
-            NotificationTested(result) => {
+            NotificationTested(epoch, result) => {
+                if epoch != self.notification_epoch {
+                    return false;
+                }
                 self.testing_notification = false;
                 self.notification_test = Some(result);
             }
@@ -399,7 +410,7 @@ impl App {
     }
 
     fn test_notice(&mut self) -> bool {
-        if self.testing_notification {
+        if !self.ui.config.notifications || self.testing_notification {
             return false;
         }
         self.testing_notification = true;
@@ -410,10 +421,15 @@ impl App {
             .catalog
             .tr("This test bypasses battery levels and notification rules.");
         let changed = self.ui.config.record_notice(body.clone(), now(), true);
-        self.runtime.spawn(async move {
-            let result = notify::send(&title, &body).await.map_err(|e| e.to_string());
-            let _ = tx.send(Event(crate::Event::NotificationTested(result)));
-        });
+        let epoch = self.notification_epoch;
+        while self.notification_tasks.try_join_next().is_some() {}
+        self.notification_tasks.spawn_on(
+            async move {
+                let result = notify::send(&title, &body).await.map_err(|e| e.to_string());
+                let _ = tx.send(Event(crate::Event::NotificationTested(epoch, result)));
+            },
+            &self.runtime,
+        );
         changed
     }
 
@@ -713,8 +729,28 @@ impl App {
             Position(i) => self.ui.config.panel_position = i.min(8) as u8,
             Orientation(i) => self.ui.config.tray_orientation = i.min(3) as u8,
             Colored(v) => self.ui.config.colored_icon = v,
+            Autostart(enabled) => {
+                if let Err(e) = config::apply_autostart(enabled, &config::autostart_path()) {
+                    self.error = self.ui.catalog.failure(
+                        "SHINPI-AUTOSTART",
+                        "Could not write autostart: {}",
+                        e,
+                    );
+                    return Task::none();
+                }
+                self.ui.config.autostart = enabled;
+            }
             Notifications(v) => {
-                self.ui.config.notifications = v;
+                self.ui.config.set_notifications(v);
+                self.ui.keyboard_index = None;
+                if !v {
+                    self.notification_epoch += 1;
+                    self.notification_tasks.abort_all();
+                    self.pending_notifications.clear();
+                    self.testing_notification = false;
+                    self.notification_test = None;
+                    self.notification_error = None;
+                }
                 self.refresh(false);
             }
             CheckUpdate => {
@@ -821,6 +857,7 @@ impl App {
                 self.ui.config.lock_window_size = v;
                 resize = true;
             }
+            ToggleHistory if !self.ui.config.history_enabled() => return Task::none(),
             ToggleHistory => {
                 self.ui.config.history_hidden = !self.ui.config.history_hidden;
                 return self.save_and_relayout();

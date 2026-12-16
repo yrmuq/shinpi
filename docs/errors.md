@@ -3,6 +3,7 @@
 | Code | Meaning / Cause |
 | --- | --- |
 | `SHINPI-ARGUMENT` | An unsupported command-line argument was supplied. |
+| `SHINPI-AUTOSTART` | Could not create, update or remove the KDE autostart entry. |
 | `SHINPI-BLUEZ` | The BlueZ battery source query failed. |
 | `SHINPI-CONFIG-SAVE` | Application settings could not be saved. |
 | `SHINPI-DBUS-SYSTEM` | The system D-Bus connection was unavailable. |
