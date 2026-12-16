@@ -62,7 +62,7 @@ After a missed HID response, automatic retries back off for up to five minutes. 
 | Lock window resizing in Dev | Prevent manual window resizing (enabled by default). Unlocked settings window dimensions are saved when resized. |
 | Icon sources in Dev | Expand or collapse icon format diagnostics. |
 | Send test notification in Dev | Test the same desktop notification service independently of battery rules, inspect its reply or error, and review why each selected device can or cannot notify. |
-| Automatically check for updates in Dev | Enable or disable checks when opening About (enabled by default); the preference is saved. |
+| Automatically check for updates in Dev | Enable or disable checks when opening About. Automatic checks are off by default. |
 | Reset in Dev | Restore the default window dimensions, logo size, resize lock and automatic update checks. |
 | Reset at the bottom of General | Restore appearance defaults, including the history limit, and hide Dev; keep selected devices, notification rules and the update-check preference. |
 | Panel size in General → Appearance | Scale the tray panel and notifications from 75% to 150% in 5% steps. The default is 100%. Existing panel widths are converted to the nearest supported scale using 300 px as the baseline. |
@@ -70,7 +70,7 @@ After a missed HID response, automatic retries back off for up to five minutes. 
 | Start with KDE in General | Launch at login. Enabled by default. |
 | Enable notifications in General → Notifications | Switch off to stop desktop notifications, hide the triangle and erase local history. Test notifications are disabled too. |
 | Recent notifications in General → Notifications | Set the number of recent entries to keep. Lowering the limit discards older entries; `0` clears and disables history. |
-| Animations in General → Appearance | Select None (default) for instant changes or Tray panel to animate the panel and notification history. On Wayland without layer-shell, the desktop controls window transitions. |
+| Animations in General → Appearance | Select None for instant changes or Tray panel (default) to animate the panel and notification history. On Wayland without layer-shell, the desktop controls window transitions. |
 | Triangle | Toggle notification history. |
 | `×` on a notification | Dismiss the entry. |
 | Pin icon | Keep the panel open when it loses focus. |

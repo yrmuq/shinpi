@@ -68,11 +68,6 @@ fn dropdown_style(theme: &Theme) -> iced::widget::overlay::menu::Style {
     style.border.color = surface(theme, 0.45);
     style.selected_background = surface(theme, 0.24).into();
     style.selected_text_color = theme.palette().text;
-    style.shadow = iced::Shadow {
-        color: Color::BLACK.scale_alpha(0.18),
-        offset: iced::Vector::new(0., 2.),
-        blur_radius: 6.,
-    };
     style
 }
 
@@ -288,6 +283,13 @@ impl Panel {
             .padding([6, 9])
             .on_press_maybe(msg)
             .style(|_, s| button_style(&self.palette, s, false, ButtonKind::Control))
+            .into()
+    }
+    fn icon_action(&self, content: El<'static>, msg: Option<Message>) -> El<'_> {
+        button(container(content).center(32))
+            .padding(0)
+            .on_press_maybe(msg)
+            .style(|_, s| button_style(&self.palette, s, false, ButtonKind::Tool))
             .into()
     }
     fn tool(
@@ -797,23 +799,17 @@ impl App {
                 .on_press(M::Press(d.id.clone()))
                 .interaction(iced::mouse::Interaction::Grab);
             let actions = row![
-                self.ui.tool(
-                    "Edit",
+                self.ui.icon_action(
                     self.ui.icon("edit", 18, p.text),
-                    M::Edit(d.id.clone()),
-                    usize::MAX,
-                    false
+                    Some(M::Edit(d.id.clone()))
                 ),
                 area,
-                self.ui.tool(
-                    "Remove",
+                self.ui.icon_action(
                     text("×")
                         .size(21)
                         .color(Color::from_rgb8(218, 68, 83))
                         .into(),
-                    M::Remove(d.id.clone()),
-                    usize::MAX,
-                    false
+                    Some(M::Remove(d.id.clone()))
                 )
             ]
             .spacing(10)
@@ -1176,6 +1172,7 @@ mod tests {
     fn menus_and_inputs_use_distinct_opaque_surfaces() {
         for theme in [Theme::Light, Theme::Dark] {
             let menu = dropdown_style(&theme);
+            assert_eq!(menu.shadow.color.a, 0.);
             let button = menu_style(&theme, pick_list::Status::Active);
             assert_ne!(menu.background, button.background);
             for background in [

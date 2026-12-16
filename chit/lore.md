@@ -2,6 +2,8 @@
 
 ## Required Behavior
 
+- Default to tray animations and manual update checks. Preserve explicitly saved values.
+
 - Turning off notifications clears local history including test entries and hides the triangle. Preserve the configured history limit for reactivation.
 - Start with KDE defaults to enabled. Respect a saved opt-out across upgrades and appearance resets.
 
@@ -26,6 +28,8 @@
 - Keep the tray layer at a constant height as notifications change. Limit its input region to the visible area so unused space passes clicks through.
 
 ## Compatibility Workarounds
+
+- Keep dropdowns shadow-free until the software renderer clips shadows to the redraw area. Repainting a hovered row otherwise darkens neighboring rows.
 
 - Keep the iced_tiny_skia patch until cached text uses measured glyph bounds for clipping. Otherwise partially visible options overlap the menu button.
 

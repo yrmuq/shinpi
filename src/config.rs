@@ -26,7 +26,7 @@ pub struct Config {
     pub panel_scale: u32,
     pub tile_columns: u32,
     pub panel_position: u8,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_true")]
     pub tray_animations: bool,
     #[serde(rename = "history_enabled", skip_serializing)]
     legacy_history_enabled: Option<bool>,
@@ -44,7 +44,7 @@ pub struct Config {
     pub dev_tab: bool,
     #[serde(skip_serializing_if = "is_true")]
     pub lock_window_size: bool,
-    #[serde(skip_serializing_if = "is_true")]
+    #[serde(skip_serializing_if = "is_false")]
     pub auto_check_updates: bool,
 }
 
@@ -64,7 +64,7 @@ impl Default for Config {
             panel_scale: 100,
             tile_columns: 3,
             panel_position: 0,
-            tray_animations: false,
+            tray_animations: true,
             legacy_history_enabled: None,
             history_hidden: false,
             history_count: 3,
@@ -75,7 +75,7 @@ impl Default for Config {
             logo_size: DEFAULT_LOGO_SIZE,
             dev_tab: false,
             lock_window_size: true,
-            auto_check_updates: true,
+            auto_check_updates: false,
         }
     }
 }
@@ -127,7 +127,7 @@ impl Config {
 
     pub fn reset_dev(&mut self) {
         self.reset_window_settings();
-        self.auto_check_updates = true;
+        self.auto_check_updates = false;
     }
 
     fn reset_window_settings(&mut self) {
@@ -563,23 +563,24 @@ mod tests {
             "logo_size",
             "dev_tab",
             "auto_check_updates",
+            "tray_animations",
         ] {
             assert!(!json.contains(key));
         }
-        assert!(config.auto_check_updates);
+        assert!(!config.auto_check_updates);
         config.settings_width = 10;
         config.settings_height = 5000;
         config.logo_size = 1;
         config.dev_tab = true;
         config.lock_window_size = false;
-        config.auto_check_updates = false;
+        config.auto_check_updates = true;
         config.theme = "dark".into();
         config.language = "Russian".into();
         config.panel_scale = 125;
         config.tile_columns = 5;
         config.panel_position = 8;
-        assert!(!config.tray_animations);
-        config.tray_animations = true;
+        assert!(config.tray_animations);
+        config.tray_animations = false;
         config.autostart = false;
         config.low_threshold = 42;
         config.repeat_minutes = 120;
@@ -601,18 +602,18 @@ mod tests {
         );
         assert!(restored.dev_tab);
         assert!(!restored.lock_window_size);
-        assert!(!restored.auto_check_updates);
+        assert!(restored.auto_check_updates && !restored.tray_animations);
         assert!(restored.record_window_size(800, 700));
         assert!(!restored.record_window_size(800, 700));
         restored.reset_dev();
         assert!(restored.lock_window_size);
-        assert!(restored.auto_check_updates);
+        assert!(!restored.auto_check_updates);
         assert!(!restored.record_window_size(900, 800));
         assert!(restored.dev_tab);
         assert_eq!(restored.theme, "dark");
         assert_eq!((restored.panel_scale, restored.tile_columns), (125, 5));
         assert_eq!(restored.panel_position, 8);
-        assert!(restored.tray_animations);
+        assert!(!restored.tray_animations);
         assert_eq!(
             (
                 restored.settings_width,
@@ -621,14 +622,14 @@ mod tests {
             ),
             (600, 650, 100)
         );
-        restored.auto_check_updates = false;
+        restored.auto_check_updates = true;
         restored.reset_appearance();
-        assert!(!restored.auto_check_updates);
+        assert!(restored.auto_check_updates);
         assert!(!restored.dev_tab);
         assert!(restored.theme.is_empty() && restored.language.is_empty());
         assert_eq!((restored.panel_scale, restored.tile_columns), (100, 3));
         assert_eq!(restored.panel_position, 0);
-        assert!(!restored.tray_animations);
+        assert!(restored.tray_animations);
         assert!(!restored.autostart);
         assert!(restored.notifications);
         assert_eq!((restored.low_threshold, restored.repeat_minutes), (42, 120));
