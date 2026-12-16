@@ -2,6 +2,7 @@
 
 ## Required Behavior
 
+- In Settings, reserve the accent border for the selected tab. Use neutral borders for other controls, including hovered and focused inputs.
 - On Plasma Wayland with compatible layer-shell, never map a regular window for the tray panel, even briefly. Systems without layer-shell may show a taskbar entry.
 - Leave existing KWin window rules untouched. They may contain user customizations.
 

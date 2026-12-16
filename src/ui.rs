@@ -11,6 +11,89 @@ use theme::Rgb;
 use Message as M;
 type El<'a> = Element<'a, Message>;
 
+#[derive(Clone, Copy)]
+enum ButtonKind {
+    Control,
+    Tool,
+    Tab,
+    TrayButton,
+    TrayTool,
+}
+
+fn input_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let mut style = text_input::default(theme, status);
+    if matches!(status, text_input::Status::Focused { .. }) {
+        style.border.color = theme.extended_palette().background.base.text;
+        style.border.width = 2.;
+    }
+    style
+}
+
+fn menu_style(theme: &Theme, status: pick_list::Status) -> pick_list::Style {
+    let mut style = pick_list::default(theme, status);
+    if !matches!(status, pick_list::Status::Active) {
+        style.border.color = theme.extended_palette().background.strongest.color;
+    }
+    style
+}
+
+fn check_style(theme: &Theme, status: checkbox::Status) -> checkbox::Style {
+    let mut style = checkbox::primary(theme, status);
+    style.border.color = theme.extended_palette().background.strong.color;
+    style
+}
+
+fn button_style(
+    p: &theme::UiPalette,
+    status: button::Status,
+    selected: bool,
+    kind: ButtonKind,
+) -> button::Style {
+    let flat = matches!(kind, ButtonKind::Tool | ButtonKind::TrayTool);
+    let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    let active = selected || matches!(status, button::Status::Pressed);
+    let visible = hover || selected || !flat;
+    button::Style {
+        text_color: color(if active {
+            p.accent_text
+        } else if status == button::Status::Disabled {
+            p.inactive
+        } else {
+            p.text
+        }),
+        background: visible.then(|| {
+            color(if active {
+                p.accent
+            } else if hover {
+                p.button_hover
+            } else {
+                p.button
+            })
+            .into()
+        }),
+        border: Border {
+            color: if visible {
+                color(match kind {
+                    ButtonKind::Tab if selected => p.outline,
+                    ButtonKind::TrayButton | ButtonKind::TrayTool => {
+                        if hover || selected {
+                            p.accent
+                        } else {
+                            p.outline
+                        }
+                    }
+                    _ if hover => p.inactive,
+                    _ => p.frame,
+                })
+            } else {
+                Color::TRANSPARENT
+            },
+            width: 1.,
+            radius: 4.into(),
+        },
+        ..Default::default()
+    }
+}
 fn scroll<'a>(content: impl Into<El<'a>>) -> scrollable::Scrollable<'a, Message> {
     // The invisible margins preserve the original ten-pixel grab area.
     let width = 10. / 3.;
@@ -153,51 +236,12 @@ impl Panel {
     fn heading(&self, s: &str) -> El<'static> {
         text(self.tr(s)).font(self.bold()).into()
     }
-    fn button_style(&self, status: button::Status, selected: bool, flat: bool) -> button::Style {
-        let p = &self.palette;
-        let hover = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let active = selected || matches!(status, button::Status::Pressed);
-        let visible = hover || selected || !flat;
-        button::Style {
-            text_color: color(if active {
-                p.accent_text
-            } else if status == button::Status::Disabled {
-                p.inactive
-            } else {
-                p.text
-            }),
-            background: visible.then(|| {
-                color(if active {
-                    p.accent
-                } else if hover {
-                    p.button_hover
-                } else {
-                    p.button
-                })
-                .into()
-            }),
-            border: Border {
-                color: if visible {
-                    color(if hover || selected {
-                        p.accent
-                    } else {
-                        p.outline
-                    })
-                } else {
-                    Color::TRANSPARENT
-                },
-                width: 1.,
-                radius: 4.into(),
-            },
-            ..Default::default()
-        }
-    }
     fn action(&self, label: &str, msg: Option<Message>) -> El<'_> {
         button(text(self.tr(label)).width(Fill).center())
             .width(Fill)
             .padding([6, 9])
             .on_press_maybe(msg)
-            .style(|_, s| self.button_style(s, false, false))
+            .style(|_, s| button_style(&self.palette, s, false, ButtonKind::Control))
             .into()
     }
     fn tool(
@@ -213,10 +257,15 @@ impl Panel {
             .padding(0)
             .on_press(msg)
             .style(move |_, s| {
-                self.button_style(
+                button_style(
+                    &self.palette,
                     if focused { button::Status::Hovered } else { s },
                     active,
-                    true,
+                    if index == usize::MAX {
+                        ButtonKind::Tool
+                    } else {
+                        ButtonKind::TrayTool
+                    },
                 )
             });
         tooltip(b, text(self.tr(label)), tooltip::Position::Bottom)
@@ -278,7 +327,12 @@ impl Panel {
                     .on_press(M::Add)
                     .padding([6, 22])
                     .style(move |_, s| {
-                        self.button_style(s, self.keyboard_index == Some(i + 2), false)
+                        button_style(
+                            &self.palette,
+                            s,
+                            self.keyboard_index == Some(i + 2),
+                            ButtonKind::TrayButton,
+                        )
                     }),
             )
             .center(Fill)
@@ -457,7 +511,9 @@ impl App {
                     .width(Fill)
                     .padding([7, 3])
                     .on_press(M::Tab(i))
-                    .style(move |_, s| self.ui.button_style(s, self.tab == i, false)),
+                    .style(move |_, s| {
+                        button_style(&self.ui.palette, s, self.tab == i, ButtonKind::Tab)
+                    }),
             );
         }
         let content = match self.tab {
@@ -524,6 +580,7 @@ impl App {
         pick_list(items.clone(), selected, move |s| {
             message(items.iter().position(|v| *v == s).unwrap_or(0))
         })
+        .style(menu_style)
         .width(Fill)
         .padding(6)
         .into()
@@ -544,10 +601,11 @@ impl App {
         let delta = |caption: &'static str, v| {
             button(text(caption).center().width(22))
                 .padding(6)
-                .style(|_, s| self.ui.button_style(s, false, false))
+                .style(|_, s| button_style(&self.ui.palette, s, false, ButtonKind::Control))
                 .on_press_maybe(enabled.then_some(M::Change(n, v)))
         };
         let input = text_input("", &current)
+            .style(input_style)
             .id(format!("{n:?}"))
             .on_input_maybe(enabled.then_some(move |s| M::Input(n, s)))
             .on_submit(M::CommitInput)
@@ -633,7 +691,9 @@ impl App {
             self.ui.heading("Notifications"),
             self.field(
                 "Notify about low battery",
-                checkbox(c.notifications).on_toggle(M::Notifications)
+                checkbox(c.notifications)
+                    .style(check_style)
+                    .on_toggle(M::Notifications)
             ),
             self.number("Threshold, ≤ %", Number::Threshold, c.low_threshold.into()),
             self.number("Repeat every, min", Number::Repeat, c.repeat_minutes)
@@ -689,7 +749,7 @@ impl App {
             let target = self.drag.as_ref().is_some_and(|(_, to)| i == *to);
             let item = container(actions).padding([1, 8]).style(move |_| {
                 if target {
-                    frame(p.button_hover, p.accent)
+                    frame(p.button_hover, p.inactive)
                 } else {
                     frame(p.button, p.frame)
                 }
@@ -716,6 +776,7 @@ impl App {
                 self.field(
                     "Name",
                     text_input("", &self.edit_name)
+                        .style(input_style)
                         .padding(6)
                         .on_input(M::EditName)
                         .on_submit(M::SaveEdit)
@@ -769,7 +830,9 @@ impl App {
                             .width(Fill)
                             .padding(9)
                             .on_press_maybe((!added).then(|| M::Select(d.id.clone())))
-                            .style(|_, s| self.ui.button_style(s, false, false)),
+                            .style(|_, s| {
+                                button_style(&self.ui.palette, s, false, ButtonKind::Control)
+                            }),
                     );
                 }
                 column![
@@ -897,7 +960,7 @@ impl App {
         if !cfg.auto_check_updates || matches!(self.update, Failed(_)) {
             let check = button(text(self.ui.tr("Check for updates")).center())
                 .padding([5, 8])
-                .style(|_, s| self.ui.button_style(s, false, false))
+                .style(|_, s| button_style(&self.ui.palette, s, false, ButtonKind::Control))
                 .on_press_maybe((!matches!(self.update, Checking)).then_some(M::CheckUpdate));
             if width >= 680. || narrow && width >= 340. {
                 info = info.push(row![version, check].spacing(6).align_y(Center));
@@ -978,11 +1041,15 @@ impl App {
             self.number("Logo size", Number::Logo, c.logo_size),
             self.field(
                 "Lock window resizing",
-                checkbox(c.lock_window_size).on_toggle(M::LockWindowSize)
+                checkbox(c.lock_window_size)
+                    .style(check_style)
+                    .on_toggle(M::LockWindowSize)
             ),
             self.field(
                 "Automatically check for updates",
-                checkbox(c.auto_check_updates).on_toggle(M::AutoCheckUpdates)
+                checkbox(c.auto_check_updates)
+                    .style(check_style)
+                    .on_toggle(M::AutoCheckUpdates)
             ),
             self.ui.heading("Notification diagnostics"),
             self.ui.action(
@@ -1021,5 +1088,35 @@ impl App {
         scroll(body.push(self.ui.action("Reset", Some(M::ResetDev))))
             .height(Fill)
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_selected_settings_tabs_get_accent_borders() {
+        for theme in ["light", "dark"] {
+            let p = theme::system_palette(theme, None);
+            for status in [
+                button::Status::Active,
+                button::Status::Hovered,
+                button::Status::Pressed,
+                button::Status::Disabled,
+            ] {
+                for selected in [true, false] {
+                    let tab = button_style(&p, status, selected, ButtonKind::Tab);
+                    assert_eq!(tab.border.color == color(p.outline), selected);
+                    for kind in [ButtonKind::Control, ButtonKind::Tool] {
+                        let style = button_style(&p, status, selected, kind);
+                        assert_ne!(style.border.color, color(p.accent));
+                        assert_ne!(style.border.color, color(p.outline));
+                        if selected {
+                            assert_eq!(style.background, Some(color(p.accent).into()));
+                        }
+                    }
+                }
+            }
+        }
     }
 }
