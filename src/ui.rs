@@ -479,32 +479,40 @@ impl Panel {
         viewport::Viewport::view(self, layout, backend, devices.into(), history)
     }
 
-    fn device(&self, d: &config::Selected, width: f32) -> El<'_> {
-        let p = &self.palette;
-        let tiles = self.config.tiles;
-        let icon = self.icon(d.kind.icon(), if tiles { 32 } else { 22 }, p.text);
-        let ink = if d.reading.charging {
+    fn battery_value(&self, reading: &device::Reading) -> El<'_> {
+        let ink = if reading.charging {
             Rgb {
                 r: 61,
                 g: 174,
                 b: 233,
             }
         } else {
-            d.reading.band().map(icons::charge_color).unwrap_or(p.text)
+            reading
+                .band()
+                .map(icons::charge_color)
+                .unwrap_or(self.palette.text)
         };
         let mut value = row![].spacing(3).align_y(Center);
-        if d.reading.charging {
+        if reading.charging {
             value = value.push(self.icon("charging", 16, ink));
         }
         value = value.push(
             text(
-                d.reading
+                reading
                     .percentage()
-                    .map_or_else(|| self.catalog.reading(&d.reading), |n| format!("{n}%")),
+                    .map_or_else(|| self.catalog.reading(reading), |n| format!("{n}%")),
             )
             .font(self.bold())
             .color(color(ink)),
         );
+        value.into()
+    }
+
+    fn device(&self, d: &config::Selected, width: f32) -> El<'_> {
+        let p = &self.palette;
+        let tiles = self.config.tiles;
+        let icon = self.icon(d.kind.icon(), if tiles { 32 } else { 22 }, p.text);
+        let value = self.battery_value(&d.reading);
         let name = text(self.fit_name(&d.name, width - if tiles { 12. } else { 116. }))
             .width(Fill)
             .wrapping(text::Wrapping::None);
@@ -791,7 +799,7 @@ impl App {
                     text(&d.source).color(color(p.inactive)).size(12)
                 ]
                 .width(Fill),
-                text(self.ui.catalog.reading(&d.reading))
+                self.ui.battery_value(&d.reading)
             ]
             .spacing(14)
             .align_y(Center);
