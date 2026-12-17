@@ -41,6 +41,6 @@
 
 ## External Compatibility Constraints
 
-- Keep the existing Flatpak signing key, application ID and GitHub Pages remote so installed Flatpaks can update in place.
+- Keep the Flatpak app ID and remote name stable. Earlier installations need the new signing key imported once to keep receiving updates.
 
 - `flatpak-builder --run` rejects `--user`; the sandbox launch check passes only `--arch`, because that mode has a separate option table from the build command.

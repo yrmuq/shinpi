@@ -17,6 +17,6 @@ desktop:
   manifest: packaging/flatpak/io.github.yrmuq.shinpi.json
   remote: shinpi
   key: shinpi.gpg
-  key_sha256: c8025a93ffb443cb59f197d98108dcc977e57365dc6b09c38330e54197e608db
+  key_sha256: 1e07b3ea09e4e1250fc5475cf5588eeb527a49c2b26b807fe008f44f23e6fa56
   url: https://yrmuq.github.io/shinpi/
   config: shinpi/config.json

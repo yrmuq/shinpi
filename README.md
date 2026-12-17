@@ -129,6 +129,20 @@ Install the `x86_64` stable branch with `Shinpi.flatpakref` from the stable rele
 
 Packages are distributed through GitHub Releases; `shinpi` is not listed on Flathub. Open `Shinpi.flatpakref` in your software manager to install it. Subsequent updates use `flatpak update` or a compatible desktop software manager. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed Flatpak applications. The standalone `.flatpak` bundle is an additional installation option; prefer `.flatpakref` to configure the signed update remote.
 
+For existing user installations from 1.0.1 or earlier, import the new signing key once to keep your settings and resume updates. This also sets the current repository address. For a system installation, replace `--user` with `--system`.
+
+```sh
+(
+  set -e
+  key=$(mktemp)
+  trap 'rm -f -- "$key"' EXIT
+  curl -fsSL https://yrmuq.github.io/shinpi/shinpi.gpg -o "$key"
+  echo "1e07b3ea09e4e1250fc5475cf5588eeb527a49c2b26b807fe008f44f23e6fa56  $key" | sha256sum -c -
+  flatpak remote-modify --user --url=https://yrmuq.github.io/shinpi/ --gpg-import="$key" shinpi
+  flatpak update --user io.github.yrmuq.shinpi
+)
+```
+
 ### HID Access
 
 System battery sources work through the available kernel interfaces, BlueZ or UPower. Some supported HID receivers also need local device-access rules. If Diagnostics reports a permission error or you add a newly supported receiver, export the rules from the updated build, install them and reconnect the device. For Flatpak, use `flatpak run io.github.yrmuq.shinpi --print-udev-rules` for the export.
