@@ -54,21 +54,23 @@ After a missed HID response, automatic retries back off for up to five minutes. 
 | Icon theme in General → Appearance | Choose `Colored` or `Monochrome` for the tray battery icon. |
 | Panel position in General → Appearance | Follow the nearest screen edge at the tray click or select a corner or edge midpoint. Automatic placement defaults to the bottom right without usable coordinates. On Wayland without layer-shell the compositor chooses the position. |
 | `Add` | Choose a discovered device to display. |
-| Pencil in Settings | Change a device's name and icon. |
-| Red `×` in Settings | Remove a device from the panel. |
+| Pencil in Devices | Edit a device’s name and icon. Save applies changes. Click the top-right `×` or outside the editor to discard changes. |
+| Red `×` on a device row | Remove a device from the panel. |
 | Diagnostics in Settings → Devices | View source, access and notification errors in separate cards; close with the top-right `×`. |
 | Open About | Check the latest stable version automatically when enabled; otherwise use `Check for updates` beside the version. Open the release page when an update is available. |
 | Five quick clicks on the About logo | Show or hide Dev. The default window size is 600 × 650. Window dimensions, logo size, resize lock and Dev visibility are saved automatically. |
 | Lock window resizing in Dev | Prevent manual window resizing (enabled by default). Unlocked settings window dimensions are saved when resized. |
 | Icon sources in Dev | Expand or collapse icon format diagnostics. |
 | Send test notification in Dev | Test the same desktop notification service independently of battery rules, inspect its reply or error, and review why each selected device can or cannot notify. |
-| Automatically check for updates in Dev | Enable or disable checks when opening About (enabled by default); the preference is saved. |
+| Automatically check for updates in Dev | Enable or disable checks when opening About. Automatic checks are off by default. |
 | Reset in Dev | Restore the default window dimensions, logo size, resize lock and automatic update checks. |
 | Reset at the bottom of General | Restore appearance defaults, including the history limit, and hide Dev; keep selected devices, notification rules and the update-check preference. |
 | Panel size in General → Appearance | Scale the tray panel and notifications from 75% to 150% in 5% steps. The default is 100%. Existing panel widths are converted to the nearest supported scale using 300 px as the baseline. |
 | Tiles per row in General → Appearance | Choose 3 to 6 columns in Tiles mode (default 3). Each tile is 92 × 92 at 100%. Empty slots keep the full width available for notifications. |
-| Recent notifications in General → Appearance | Set the number of recent entries to keep. Lowering the limit discards older entries; `0` clears and disables history. |
-| Animations in General → Appearance | Select None (default) for instant changes or Tray panel to animate the panel and notification history. On Wayland without layer-shell, the desktop controls window transitions. |
+| Start with KDE in General | Launch at login. Enabled by default. |
+| Enable notifications in General → Notifications | Switch off to stop desktop notifications, hide the triangle and erase local history. Test notifications are disabled too. |
+| Recent notifications in General → Notifications | Set the number of recent entries to keep. Lowering the limit discards older entries; `0` clears and disables history. |
+| Animations in General → Appearance | Select None for instant changes or Tray panel (default) to animate the panel and notification history. On Wayland without layer-shell, the desktop controls window transitions. |
 | Triangle | Toggle notification history. |
 | `×` on a notification | Dismiss the entry. |
 | Pin icon | Keep the panel open when it loses focus. |
@@ -127,6 +129,20 @@ Install the `x86_64` stable branch with `Shinpi.flatpakref` from the stable rele
 
 Packages are distributed through GitHub Releases; `shinpi` is not listed on Flathub. Open `Shinpi.flatpakref` in your software manager to install it. Subsequent updates use `flatpak update` or a compatible desktop software manager. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed Flatpak applications. The standalone `.flatpak` bundle is an additional installation option; prefer `.flatpakref` to configure the signed update remote.
 
+For existing user installations from 1.0.1 or earlier, import the new signing key once to keep your settings and resume updates. This also sets the current repository address. For a system installation, replace `--user` with `--system`.
+
+```sh
+(
+  set -e
+  key=$(mktemp)
+  trap 'rm -f -- "$key"' EXIT
+  curl -fsSL https://yrmuq.github.io/shinpi/shinpi.gpg -o "$key"
+  echo "1e07b3ea09e4e1250fc5475cf5588eeb527a49c2b26b807fe008f44f23e6fa56  $key" | sha256sum -c -
+  flatpak remote-modify --user --url=https://yrmuq.github.io/shinpi/ --gpg-import="$key" shinpi
+  flatpak update --user io.github.yrmuq.shinpi
+)
+```
+
 ### HID Access
 
 System battery sources work through the available kernel interfaces, BlueZ or UPower. Some supported HID receivers also need local device-access rules. If Diagnostics reports a permission error or you add a newly supported receiver, export the rules from the updated build, install them and reconnect the device. For Flatpak, use `flatpak run io.github.yrmuq.shinpi --print-udev-rules` for the export.
@@ -149,6 +165,7 @@ The application runs as a regular user. The rules use `uaccess` for the active l
 | --- | --- | --- | --- |
 | Breeze icons | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Bundled gear and pin icons. |
 | `iced` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Interface and window management. |
+| `iced_tiny_skia` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Text clipping in scrollable menus. |
 | `iced_winit` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Synchronous window resizing on Wayland. |
 | `iced_exwlshell` | [waycrate/exwlshelleventloop](https://github.com/waycrate/exwlshelleventloop) | `MIT` | Wayland tray panel. |
 | `tiny-skia` | [RazrFalcon/tiny-skia](https://github.com/RazrFalcon/tiny-skia) | `BSD-3-Clause` | Software rendering. |

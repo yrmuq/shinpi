@@ -37,6 +37,8 @@ strip = true
 panic = "abort"
 
 [patch.crates-io]
+# Clip partially visible menu rows to the dropdown.
+iced_tiny_skia = { path = "third_party/iced_tiny_skia" }
 # Preserve tiny-skia's premultiplied alpha on Wayland, including after a resize.
 softbuffer = { path = "third_party/softbuffer" }
 # Handle synchronous Wayland resize results in the iced window state.

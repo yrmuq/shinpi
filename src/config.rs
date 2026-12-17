@@ -16,6 +16,7 @@ pub struct Config {
     pub language: String,
     pub tray_orientation: u8,
     pub colored_icon: bool,
+    pub autostart: bool,
     pub notifications: bool,
     pub low_threshold: u8,
     pub repeat_minutes: u32,
@@ -25,7 +26,7 @@ pub struct Config {
     pub panel_scale: u32,
     pub tile_columns: u32,
     pub panel_position: u8,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_true")]
     pub tray_animations: bool,
     #[serde(rename = "history_enabled", skip_serializing)]
     legacy_history_enabled: Option<bool>,
@@ -43,7 +44,7 @@ pub struct Config {
     pub dev_tab: bool,
     #[serde(skip_serializing_if = "is_true")]
     pub lock_window_size: bool,
-    #[serde(skip_serializing_if = "is_true")]
+    #[serde(skip_serializing_if = "is_false")]
     pub auto_check_updates: bool,
 }
 
@@ -55,6 +56,7 @@ impl Default for Config {
             language: String::new(),
             tray_orientation: 2,
             colored_icon: true,
+            autostart: true,
             notifications: true,
             low_threshold: 15,
             repeat_minutes: 60,
@@ -62,7 +64,7 @@ impl Default for Config {
             panel_scale: 100,
             tile_columns: 3,
             panel_position: 0,
-            tray_animations: false,
+            tray_animations: true,
             legacy_history_enabled: None,
             history_hidden: false,
             history_count: 3,
@@ -73,7 +75,7 @@ impl Default for Config {
             logo_size: DEFAULT_LOGO_SIZE,
             dev_tab: false,
             lock_window_size: true,
-            auto_check_updates: true,
+            auto_check_updates: false,
         }
     }
 }
@@ -125,7 +127,7 @@ impl Config {
 
     pub fn reset_dev(&mut self) {
         self.reset_window_settings();
-        self.auto_check_updates = true;
+        self.auto_check_updates = false;
     }
 
     fn reset_window_settings(&mut self) {
@@ -144,12 +146,26 @@ impl Config {
         self.set_history_count(count);
     }
 
+    pub fn set_notifications(&mut self, enabled: bool) {
+        self.notifications = enabled;
+        if !enabled {
+            self.history.clear();
+        }
+    }
+
+    pub fn history_enabled(&self) -> bool {
+        self.notifications && self.history_count > 0
+    }
+
     pub fn set_history_count(&mut self, count: u32) {
         self.history_count = count.min(notices::LIMIT as u32);
         notices::trim(&mut self.history, self.history_count as usize);
     }
 
     pub fn record_notice(&mut self, message: String, at: u64, test: bool) -> bool {
+        if !self.notifications {
+            return false;
+        }
         notices::push(
             &mut self.history,
             self.history_count as usize,
@@ -327,9 +343,90 @@ pub fn save(config: &Config) -> std::io::Result<()> {
     fs::rename(temporary, config_dir().join("config.json"))
 }
 
+pub fn autostart_path() -> PathBuf {
+    desktop_config_dir().join("autostart/io.github.yrmuq.shinpi.desktop")
+}
+
+fn launch_command() -> std::io::Result<String> {
+    if in_flatpak() || std::env::var_os("FLATPAK_ID").is_some() {
+        return Ok("flatpak run io.github.yrmuq.shinpi".into());
+    }
+    let exe = match std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => std::env::current_exe()?,
+    };
+    let path = exe
+        .to_str()
+        .filter(|s| !s.contains(['\n', '\r']))
+        .ok_or_else(|| std::io::Error::other("Invalid executable path"))?;
+    let mut quoted = String::new();
+    for ch in path.chars() {
+        match ch {
+            '\\' => quoted.push_str(r"\\\\"),
+            '"' | '$' | '`' => {
+                quoted.push_str(r"\\");
+                quoted.push(ch);
+            }
+            '%' => quoted.push_str("%%"),
+            _ => quoted.push(ch),
+        }
+    }
+    Ok(format!("\"{quoted}\""))
+}
+
+pub fn apply_autostart(enabled: bool, path: &std::path::Path) -> std::io::Result<()> {
+    if !enabled {
+        return match fs::remove_file(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
+    }
+    let command = launch_command()?;
+    let entry = format!("[Desktop Entry]\nType=Application\nName=shinpi\nExec={command}\nIcon=io.github.yrmuq.shinpi\nTerminal=false\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\n");
+    if fs::read_to_string(path).is_ok_and(|s| s == entry) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, entry)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_defaults_on_and_respects_saved_choices() {
+        let mut cfg: Config = serde_json::from_str("{}").unwrap();
+        assert!(cfg.autostart && cfg.history_enabled());
+        cfg.autostart = false;
+        cfg.notifications = false;
+        let restored: Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert!(!restored.autostart && !restored.history_enabled());
+        let dir = std::env::temp_dir().join(format!("shinpi-startup-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("shinpi.desktop");
+        apply_autostart(true, &path).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("\nExec="));
+        apply_autostart(false, &path).unwrap();
+        assert!(!path.exists());
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn switching_off_erases_history_but_keeps_limits_and_blocks_tests() {
+        let mut cfg = Config::default();
+        cfg.set_history_count(7);
+        assert!(cfg.record_notice("battery".into(), 1, false));
+        cfg.set_notifications(false);
+        assert!(!cfg.record_notice("test".into(), 2, true));
+        assert!(!cfg.record_notice("late".into(), 3, false));
+        assert!(!cfg.history_enabled());
+        cfg.set_notifications(true);
+        assert!(cfg.history_enabled() && cfg.history.is_empty());
+        assert_eq!(cfg.history_count, 7);
+    }
 
     #[test]
     fn panel_preferences_migrate_once_and_snap_to_supported_values() {
@@ -466,24 +563,25 @@ mod tests {
             "logo_size",
             "dev_tab",
             "auto_check_updates",
+            "tray_animations",
         ] {
             assert!(!json.contains(key));
         }
-        assert!(config.auto_check_updates);
+        assert!(!config.auto_check_updates);
         config.settings_width = 10;
         config.settings_height = 5000;
         config.logo_size = 1;
         config.dev_tab = true;
         config.lock_window_size = false;
-        config.auto_check_updates = false;
+        config.auto_check_updates = true;
         config.theme = "dark".into();
         config.language = "Russian".into();
         config.panel_scale = 125;
         config.tile_columns = 5;
         config.panel_position = 8;
-        assert!(!config.tray_animations);
-        config.tray_animations = true;
-        config.notifications = false;
+        assert!(config.tray_animations);
+        config.tray_animations = false;
+        config.autostart = false;
         config.low_threshold = 42;
         config.repeat_minutes = 120;
         let mut device = Device::new("mouse".into(), "My mouse".into(), Kind::Mouse, "UPower");
@@ -504,18 +602,18 @@ mod tests {
         );
         assert!(restored.dev_tab);
         assert!(!restored.lock_window_size);
-        assert!(!restored.auto_check_updates);
+        assert!(restored.auto_check_updates && !restored.tray_animations);
         assert!(restored.record_window_size(800, 700));
         assert!(!restored.record_window_size(800, 700));
         restored.reset_dev();
         assert!(restored.lock_window_size);
-        assert!(restored.auto_check_updates);
+        assert!(!restored.auto_check_updates);
         assert!(!restored.record_window_size(900, 800));
         assert!(restored.dev_tab);
         assert_eq!(restored.theme, "dark");
         assert_eq!((restored.panel_scale, restored.tile_columns), (125, 5));
         assert_eq!(restored.panel_position, 8);
-        assert!(restored.tray_animations);
+        assert!(!restored.tray_animations);
         assert_eq!(
             (
                 restored.settings_width,
@@ -524,15 +622,16 @@ mod tests {
             ),
             (600, 650, 100)
         );
-        restored.auto_check_updates = false;
+        restored.auto_check_updates = true;
         restored.reset_appearance();
-        assert!(!restored.auto_check_updates);
+        assert!(restored.auto_check_updates);
         assert!(!restored.dev_tab);
         assert!(restored.theme.is_empty() && restored.language.is_empty());
         assert_eq!((restored.panel_scale, restored.tile_columns), (100, 3));
         assert_eq!(restored.panel_position, 0);
-        assert!(!restored.tray_animations);
-        assert!(!restored.notifications);
+        assert!(restored.tray_animations);
+        assert!(!restored.autostart);
+        assert!(restored.notifications);
         assert_eq!((restored.low_threshold, restored.repeat_minutes), (42, 120));
         assert_eq!(restored.devices[0].name, "My mouse");
         assert_eq!(restored.devices[0].reading.percent, Some(10));
