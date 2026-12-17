@@ -353,8 +353,8 @@ mod tests {
         let geometry = crate::shell::layout(&cfg, &[], None);
         let closed = geometry.logical(geometry.devices);
         let open = geometry.height() as f32;
-        assert_eq!(fixed_heights(open, geometry, closed), (open, 79.));
-        assert_eq!(fixed_heights(open, geometry, open), (closed, 79.));
+        assert_eq!(fixed_heights(open, geometry, closed), (open, 76.));
+        assert_eq!(fixed_heights(open, geometry, open), (closed, 76.));
         assert_eq!(fixed_heights(120., geometry, open), (52., 68.));
     }
 

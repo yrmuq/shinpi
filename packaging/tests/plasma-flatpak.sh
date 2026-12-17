@@ -112,8 +112,8 @@ if grep -Eq 'xdg_surface.*\.get_toplevel\(' "$probe/app.log"; then
     echo "Tray activation created a regular window" >&2
     exit 1
 fi
-grep -Eq 'wl_region.*\.add\(0, 233, 300, 140\)' "$probe/app.log"
-if grep -Eq 'wl_region.*\.add\(0, 372, 300, 1\)' "$probe/app.log"; then
+grep -Eq 'wl_region.*\.add\(0, 226, 300, 140\)' "$probe/app.log"
+if grep -Eq 'wl_region.*\.add\(0, 365, 300, 1\)' "$probe/app.log"; then
     echo "Tray panel used a slide transition with animations disabled" >&2
     exit 1
 fi
@@ -128,10 +128,10 @@ flatpak run --nosocket=x11 --nosocket=fallback-x11 --env=WAYLAND_DEBUG=client --
 ' > "$probe/animated.log" 2>&1 &
 animated_pid=$!
 wait_for 'animated tray panel' rendered animated.log
-wait_for 'full height including history' grep -Eq 'wl_region.*\.add\(0, 154, 300, 219\)' "$probe/animated.log"
-grep -Eq 'wl_region.*\.add\(0, 372, 300, 1\)' "$probe/animated.log"
-grep -Eq 'zwlr_layer_surface_v1.*\.set_size\(300, 373\)' "$probe/animated.log"
-if grep -E 'zwlr_layer_surface_v1.*\.set_size\(' "$probe/animated.log" | grep -qvF '.set_size(300, 373)'; then
+wait_for 'full height including history' grep -Eq 'wl_region.*\.add\(0, 150, 300, 216\)' "$probe/animated.log"
+grep -Eq 'wl_region.*\.add\(0, 365, 300, 1\)' "$probe/animated.log"
+grep -Eq 'zwlr_layer_surface_v1.*\.set_size\(300, 366\)' "$probe/animated.log"
+if grep -E 'zwlr_layer_surface_v1.*\.set_size\(' "$probe/animated.log" | grep -qvF '.set_size(300, 366)'; then
     echo "Tray animation resized the layer surface" >&2
     exit 1
 fi

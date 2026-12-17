@@ -412,7 +412,7 @@ impl Panel {
             .padding(shell::PADDING as f32)
             .style(|_| frame(p.window, p.frame));
         let history: El = if layout.history > 0 {
-            let mut notes = column![].spacing(shell::GAP);
+            let mut notes = column![].spacing(shell::NOTICE_GAP);
             for (j, n) in cfg.history.iter().rev().enumerate() {
                 let close = self.tool(
                     "Dismiss notification",
@@ -468,9 +468,9 @@ impl Panel {
                 .height(Fill)
                 .width(Fill)
                 .padding(if fixed || layout.top() {
-                    iced::Padding::default().top(shell::PADDING as f32)
+                    iced::Padding::default().top(shell::HISTORY_PANEL_GAP as f32)
                 } else {
-                    iced::Padding::default().bottom(shell::PADDING as f32)
+                    iced::Padding::default().bottom(shell::HISTORY_PANEL_GAP as f32)
                 })
                 .into()
         } else {

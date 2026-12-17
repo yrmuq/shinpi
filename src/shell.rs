@@ -259,6 +259,8 @@ pub const TILE: u32 = 92;
 pub const GAP: u32 = 6;
 pub const PADDING: u32 = 8;
 pub const CARD: u32 = 71;
+pub const NOTICE_GAP: u32 = 4;
+pub const HISTORY_PANEL_GAP: u32 = 5;
 pub const HEADER: u32 = 52;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -408,7 +410,7 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
         if cards == 0 {
             return 0;
         }
-        scaled((cards * CARD + (cards - 1) * GAP + PADDING).min(360)).min(room)
+        scaled((cards * CARD + (cards - 1) * NOTICE_GAP + HISTORY_PANEL_GAP).min(360)).min(room)
     };
     let history = history_height(cfg.history.len() as u32);
     // Keep a single buffer size while the history changes. Only visible rows accept input.
@@ -505,7 +507,7 @@ mod tests {
             cfg.panel_position = position;
             cfg.history.clear();
             let empty = layout(&cfg, &[], None);
-            assert_eq!(empty.layer_size(), LayerSize::px(300, 373));
+            assert_eq!(empty.layer_size(), LayerSize::px(300, 366));
             for i in 1..=4 {
                 cfg.record_notice(i.to_string(), i, true);
                 for hidden in [false, true] {
@@ -546,7 +548,7 @@ mod tests {
                     assert_eq!((window.height * panel.scale).round(), panel.height() as f32);
                     assert_eq!(panel.width, ((10 + 98 * cols) * scale).div_ceil(100));
                     assert_eq!(panel.devices, ((46 + 98 * rows) * scale).div_ceil(100));
-                    assert_eq!(panel.history, (156 * scale).div_ceil(100));
+                    assert_eq!(panel.history, (151 * scale).div_ceil(100));
                     assert_eq!(panel.point.y + panel.height() as f32, 1080.);
                 }
             }
@@ -649,6 +651,6 @@ mod tests {
         let after = layout(&cfg, &[m], Some((1200, 775)));
         assert_eq!(after.anchor, Anchor::Top);
         assert_eq!(after.point, before.point);
-        assert_eq!(after.height(), before.height() + 79);
+        assert_eq!(after.height(), before.height() + 76);
     }
 }
