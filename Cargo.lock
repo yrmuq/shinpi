@@ -3144,7 +3144,7 @@ dependencies = [
 
 [[package]]
 name = "shinpi"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "hidapi",
  "iced",
