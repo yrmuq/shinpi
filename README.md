@@ -115,6 +115,7 @@ Stable `X.Y.0` releases ship feature development. Stable `X.Y.Z` releases with `
 
 Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest) or browse [all releases](https://github.com/yrmuq/shinpi/releases). Development builds are kept in a private draft.
 
+
 ### AppImage
 
 Requires `x86_64` Linux, working graphics drivers, a system D-Bus and a StatusNotifier-compatible tray. CI tests on Ubuntu 26.04 and Fedora 45. KDE Plasma is the primary desktop environment.
@@ -123,25 +124,13 @@ Get the AppImage from the [latest stable release](https://github.com/yrmuq/shinp
 
 Import only `Shinpi-x86_64.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate it with the desktop. The AppImage embeds a GitHub Releases URL that Gear Lever can use to find the stable `.zsync` file for delta updates.
 
+
 ### Flatpak
 
 Install the `x86_64` stable branch with `Shinpi.flatpakref` from the stable release. It uses the signed repository at [yrmuq.github.io/shinpi](https://yrmuq.github.io/shinpi/). `arm64` packages are not built. A development test bundle does not replace this repository.
 
 Packages are distributed through GitHub Releases; `shinpi` is not listed on Flathub. Open `Shinpi.flatpakref` in your software manager to install it. Subsequent updates use `flatpak update` or a compatible desktop software manager. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed Flatpak applications. The standalone `.flatpak` bundle is an additional installation option; prefer `.flatpakref` to configure the signed update remote.
 
-For existing user installations from 1.0.1 or earlier, import the new signing key once to keep your settings and resume updates. This also sets the current repository address. For a system installation, replace `--user` with `--system`.
-
-```sh
-(
-  set -e
-  key=$(mktemp)
-  trap 'rm -f -- "$key"' EXIT
-  curl -fsSL https://yrmuq.github.io/shinpi/shinpi.gpg -o "$key"
-  echo "1e07b3ea09e4e1250fc5475cf5588eeb527a49c2b26b807fe008f44f23e6fa56  $key" | sha256sum -c -
-  flatpak remote-modify --user --url=https://yrmuq.github.io/shinpi/ --gpg-import="$key" shinpi
-  flatpak update --user io.github.yrmuq.shinpi
-)
-```
 
 ### HID Access
 
@@ -163,6 +152,7 @@ The application runs as a regular user. The rules use `uaccess` for the active l
 
 | Component | Upstream | License | Integration Details |
 | --- | --- | --- | --- |
+| BatteryHub | [krisgfx9/Wireless-Device-Battery-Monitor](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) | `GPL-3.0-or-later` (upstream README) | Device IDs, protocol research and hardware reports. |
 | Breeze icons | [KDE/breeze-icons](https://github.com/KDE/breeze-icons) | `LGPL-3.0-or-later` | Bundled gear and pin icons. |
 | `iced` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Interface and window management. |
 | `iced_tiny_skia` | [iced-rs/iced](https://github.com/iced-rs/iced) | `MIT` | Text clipping in scrollable menus. |
@@ -174,5 +164,4 @@ The application runs as a regular user. The rules use `uaccess` for the active l
 | `zbus` | [z-galaxy/zbus](https://github.com/z-galaxy/zbus) | `MIT` | Desktop and device D-Bus interfaces. |
 | `hidapi` | [ruabmbua/hidapi-rs](https://github.com/ruabmbua/hidapi-rs) | `BSD-3-Clause` | HID device access. |
 | `resvg` | [linebender/resvg](https://github.com/linebender/resvg) | `Apache-2.0 OR MIT` | Tray icon rasterization. |
-| BatteryHub | [krisgfx9/Wireless-Device-Battery-Monitor](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) | `GPL-3.0-or-later` (upstream README) | Device IDs, protocol research and hardware reports. |
 | `socket2` | [rust-lang/socket2](https://github.com/rust-lang/socket2) | `MIT OR Apache-2.0` | Bluetooth socket access. |
