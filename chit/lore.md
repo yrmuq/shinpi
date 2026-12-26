@@ -1,6 +1,6 @@
-# lore
-
 ## Required Behavior
+
+- Compare development builds against their stable base so the same stable version never appears as an update.
 
 - Default to tray animations and manual update checks. Preserve explicitly saved values.
 

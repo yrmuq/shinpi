@@ -14,7 +14,7 @@
 - `src/i18n.rs`, `languages/*.ini` — English/русский, системная локаль, ручной выбор и внешние переводы.
 - `src/theme.rs`, `src/theme/portal.rs`, `src/icons.rs` — общая палитра окон и трея, события XDG Settings и резервное чтение kdeglobals, шрифты KDE, значки из каталогов хоста в Flatpak с ограниченным кешем SVG и общая шкала цветов заряда.
 - `src/about.rs` — таблица компонентов из README и пять быстрых нажатий на логотип для переключения Dev.
-- `src/updates.rs` — автоматическая или ручная проверка стабильного релиза GitHub с защитой от повторных запросов и открытие разрешённых ссылок через desktop portal.
+- `src/updates.rs` — автоматическая или ручная проверка стабильного релиза GitHub по базовой версии установленной сборки с защитой от повторных запросов и открытие разрешённых ссылок через desktop portal.
 - `src/tray.rs` — StatusNotifier через `ksni`.
 - `src/shell.rs`, `src/layer.rs` — выбор по реестру Wayland, геометрия на нескольких мониторах, слой `iced_exwlshell` и резервный путь через `iced` на X11 и Wayland.
 - `third_party/iced_winit/` — обработка синхронного изменения размера окна настроек в Wayland.
@@ -26,8 +26,8 @@
 - `renovate.json` — общий пресет обновлений зависимостей в main.
 - `packaging/tests/` — запуск пакетов в Wayland/X11, проверка обнаружения телефонов KDE Connect, смены темы окон и трея, Plasma и обновления через Gear Lever.
 - `packaging/appimage/` — сборка x86_64 AppImage, проверка стабильных метаданных zsync. Проверка состава и запуск в Wayland/X11 используют общие скрипты из `yrmuq/.github/desktop`.
-- `assets/icon.svg`, `assets/logo.webp`, `assets/screenshot.webp` — значок приложения, копия логотипа и настоящий скриншот настроек для README.
+- `assets/icon.svg`, `assets/logo.webp`, `assets/screenshot-dark.webp`, `assets/screenshot-light.webp` — значок приложения, копия логотипа и снимки настроек в обеих темах для README.
 
 - `packaging/flatpak/` — сборка x86_64 в Freedesktop SDK, проверка чтения данных, правил доступа и подписи. Подписание и публикацию выполняет общий процесс.
-- `.github/project.yml` — профиль desktop, команды сборки и проверок, привязка ключа Flatpak, канал обновлений и расположение версий.
+- `.github/project.yml` — профиль desktop, нумерация тестовых сборок, команды сборки и проверок, привязка ключа Flatpak, канал обновлений и расположение версий.
 - `packaging/check.sh` — локальные проверки Rust и скриптов. Проверки релизов, черновиков и Trivy находятся в общем репозитории.

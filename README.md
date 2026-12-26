@@ -8,17 +8,18 @@
 ---
 
 > [!NOTE]
-> **Active Development:** `shinpi` changes frequently and may contain bugs. Saved settings may become outdated after updates; `Reset` at the bottom of General restores appearance defaults. Support for individual HID devices still requires verification on physical hardware.
+> Shinpi is in active development and may contain bugs. Saved settings can become outdated. Use `Reset` in General to restore appearance defaults. Support for individual HID devices still requires verification on physical hardware.
+
+---
+
+> [!WARNING]
+> This project includes modified copies of `iced_tiny_skia`, `iced_winit` and `softbuffer`. When redistributing them, keep the applicable [license and copyright notices](third_party/).
 
 ---
 
 `shinpi` is a Linux tray application for checking device battery levels in one place. It uses Rust, `iced` and `iced_exwlshell` with software rendering. On KDE Plasma Wayland with layer-shell v4 or newer, the tray panel and its history share one layer surface. Settings open in a regular window. On X11 or Wayland without compatible layer-shell support, the desktop may show a taskbar entry for the panel.
 
-After switching to this build, you can remove old shinpi window rules manually in KDE System Settings. shinpi no longer modifies KWin rules.
-
-<p align="center">
-  <img src="assets/screenshot.webp" alt="screenshot" width="59%">
-</p>
+<table align="center"><tr><td align="center"><img src="assets/screenshot-dark.webp" alt="Dark Theme"><br>Dark Theme</td><td align="center"><img src="assets/screenshot-light.webp" alt="Light Theme"><br>Light Theme</td></tr></table>
 
 ---
 
@@ -31,9 +32,7 @@ After switching to this build, you can remove old shinpi window rules manually i
 - Optional notification history and adjustable popup width.
 - English and Russian interfaces, automatic language selection, and system, light and dark themes.
 
----
-
-## Supported Devices
+### Supported Devices
 
 The [device catalog](docs/devices.md) lists models, receivers, connection modes and hardware verification status. Linux can report additional devices through system battery services. Shared receivers use a family name when they cannot identify the exact model.
 
@@ -113,10 +112,11 @@ Changing the notification toggle, threshold or repeat interval requests a fresh 
 
 ### Release Scheme
 
-Stable `X.Y.0` releases ship feature development. Stable `X.Y.Z` releases with `Z > 0` deliver eligible weekly dependency and security updates or explicitly requested fixes. Each stable release provides a combined `SHA256SUMS` manifest.
+Breaking changes raise the major version. Backward-compatible features raise the minor version. Fixes and eligible weekly dependency or security updates raise the patch version. Each stable release includes a combined `SHA256SUMS` manifest.
 
-Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest) or browse [all releases](https://github.com/yrmuq/shinpi/releases). Development builds are kept in a private draft.
+Download the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest) or browse [all releases](https://github.com/yrmuq/shinpi/releases).
 
+Private development drafts use `X.Y.Z-dev.N`. Both formats share the same build number. Update checks compare `X.Y.Z` with the latest stable release.
 
 ### AppImage
 
@@ -126,13 +126,15 @@ Get the AppImage from the [latest stable release](https://github.com/yrmuq/shinp
 
 Import only `Shinpi-x86_64.AppImage` into [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) to install and integrate it with the desktop. The AppImage embeds a GitHub Releases URL that Gear Lever can use to find the stable `.zsync` file for delta updates.
 
-
 ### Flatpak
 
-Install the `x86_64` stable branch with `Shinpi.flatpakref` from the stable release. It uses the signed repository at [yrmuq.github.io/shinpi](https://yrmuq.github.io/shinpi/). `arm64` packages are not built. A development test bundle does not replace this repository.
+Install the `x86_64` stable branch with [Shinpi.flatpakref](https://github.com/yrmuq/shinpi/releases/latest/download/Shinpi.flatpakref) from GitHub Releases. It uses the signed repository at [yrmuq.github.io/shinpi](https://yrmuq.github.io/shinpi/). `arm64` packages are not built. A development test bundle does not replace this repository.
 
-Packages are distributed through GitHub Releases; `shinpi` is not listed on Flathub. Open `Shinpi.flatpakref` in your software manager to install it. Subsequent updates use `flatpak update` or a compatible desktop software manager. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed Flatpak applications. The standalone `.flatpak` bundle is an additional installation option; prefer `.flatpakref` to configure the signed update remote.
+Packages are distributed through GitHub Releases. `shinpi` is not listed on Flathub. Open `Shinpi.flatpakref` in your software manager to install it. Subsequent updates use `flatpak update` or a compatible desktop software manager. [Warehouse](https://flathub.org/apps/io.github.flattool.Warehouse) can manage installed Flatpak applications. The standalone `.flatpak` bundle is an additional installation option. Prefer `.flatpakref` to configure the signed update remote.
 
+### KDE Window Rules
+
+Shinpi leaves existing KWin rules untouched. You can remove old rules for Shinpi in KDE System Settings.
 
 ### HID Access
 
