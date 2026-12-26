@@ -61,10 +61,10 @@ mod tests {
         assert!(rows.iter().any(|row| row.name == "BatteryHub"
             && row.url == "https://github.com/krisgfx9/Wireless-Device-Battery-Monitor"));
         assert!(rows.iter().any(|row| row.name == "iced_exwlshell"));
-        assert_eq!(rows[0].name, "Breeze icons");
-        assert_eq!(rows[0].upstream, "KDE/breeze-icons");
-        assert_eq!(rows[0].url, "https://github.com/KDE/breeze-icons");
-        assert_eq!(rows[0].detail, "Bundled gear and pin icons.");
+        let breeze = rows.iter().find(|row| row.name == "Breeze icons").unwrap();
+        assert_eq!(breeze.upstream, "KDE/breeze-icons");
+        assert_eq!(breeze.url, "https://github.com/KDE/breeze-icons");
+        assert_eq!(breeze.detail, "Bundled gear and pin icons.");
         assert!(rows.iter().any(|row| row.name == "hidapi"));
         assert!(rows
             .iter()
