@@ -1,6 +1,6 @@
-# lore
-
 ## Required Behavior
+
+- Compare development builds against their stable base so the same stable version never appears as an update.
 
 - Default to tray animations and manual update checks. Preserve explicitly saved values.
 
@@ -15,6 +15,7 @@
 - Keep the About attribution table limited to Component, Upstream and Integration Details so the table fits the settings window.
 - Appearance Reset preserves devices, saved readings, notification timestamps, notification rules and the update-check preference, and applies the default history limit; Dev Reset restores window dimensions, logo size, the resize lock and automatic update checks.
 
+- Keep the last phone percentage when KDE Connect goes offline. Clear the charging bolt because the saved reading cannot confirm an active charger.
 - Battery polling and enabled low-charge notifications continue while all application windows are closed.
 - Keep each device's last successful notification timestamp across charge fluctuations and charging so Repeat every limits notification frequency.
 - Reclaim hidden UI components without losing the selected settings tab or popup pin state; periodic UI refreshes must only visit visible windows.

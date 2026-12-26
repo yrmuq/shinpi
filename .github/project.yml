@@ -13,6 +13,7 @@ commands:
   test: sh packaging/tests/native-flatpak.sh "$CHANNEL"
   upgrade: sh packaging/flatpak/check.sh
 desktop:
+  numbered_dev: true
   title: shinpi-devices
   manifest: packaging/flatpak/io.github.yrmuq.shinpi.json
   remote: shinpi

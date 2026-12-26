@@ -260,6 +260,68 @@ async fn upower(connection: &zbus::Connection, scan: &mut Scan) -> zbus::Result<
     Ok(())
 }
 
+const KDE_CONNECT: &str = "org.kde.kdeconnect";
+
+async fn phone(connection: &zbus::Connection, id: &str) -> Option<Device> {
+    let path = format!("/modules/kdeconnect/devices/{id}");
+    let info = zbus::proxy::Builder::<zbus::Proxy>::new(connection)
+        .destination(KDE_CONNECT)
+        .path(path.as_str())
+        .interface("org.kde.kdeconnect.device")
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await
+        .ok()?;
+    let kind: String = info.get_property("type").await.ok()?;
+    if !matches!(kind.as_str(), "phone" | "smartphone") {
+        return None;
+    }
+    let name: String = info.get_property("name").await.ok()?;
+    let battery = zbus::Proxy::new(
+        connection,
+        KDE_CONNECT,
+        format!("{path}/battery"),
+        "org.freedesktop.DBus.Properties",
+    )
+    .await
+    .ok()?;
+    let props: Props = battery
+        .call("GetAll", &("org.kde.kdeconnect.device.battery",))
+        .await
+        .ok()?;
+    let charge = i32::try_from(props.get("charge")?).ok()?;
+    if !(0..=100).contains(&charge) || flag(&props, "hasBattery") == Some(false) {
+        return None;
+    }
+    let mut device = Device::new(id.into(), name, Kind::Phone, "KDE Connect");
+    device.reading.percent = Some(charge as u8);
+    device.reading.charging = flag(&props, "isCharging")?;
+    Some(device)
+}
+
+async fn kde_connect(connection: &zbus::Connection, scan: &mut Scan) -> zbus::Result<()> {
+    // Don't launch KDE Connect on desktops where it isn't running.
+    let bus = zbus::fdo::DBusProxy::new(connection).await?;
+    if !bus.name_has_owner(KDE_CONNECT.try_into()?).await? {
+        return Ok(());
+    }
+    let daemon = zbus::Proxy::new(
+        connection,
+        KDE_CONNECT,
+        "/modules/kdeconnect",
+        "org.kde.kdeconnect.daemon",
+    )
+    .await?;
+    // Only reachable, paired devices. The battery plugin can disappear between calls.
+    let ids: Vec<String> = daemon.call("devices", &(true, true)).await?;
+    for id in ids {
+        if let Some(device) = phone(connection, &id).await {
+            scan.insert(device);
+        }
+    }
+    Ok(())
+}
+
 pub async fn scan() -> Scan {
     let mut scan = Scan::default();
     sysfs(&mut scan, Path::new("/sys/class/power_supply"));
@@ -279,6 +341,26 @@ pub async fn scan() -> Scan {
         Err(e) => scan.warnings.push(format!(
             "[SHINPI-DBUS-SYSTEM] System D-Bus unavailable: {e}"
         )),
+    }
+    let timeout = std::time::Duration::from_secs(2);
+    let query = async {
+        if let Ok(connection) = zbus::connection::Builder::session()
+            .method_timeout(timeout)
+            .build()
+            .await
+        {
+            kde_connect(&connection, &mut scan).await?;
+        }
+        Ok::<_, zbus::Error>(())
+    };
+    match tokio::time::timeout(timeout, query).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => scan
+            .warnings
+            .push(format!("[SHINPI-KDECONNECT] KDE Connect: {e}")),
+        Err(_) => scan
+            .warnings
+            .push("[SHINPI-KDECONNECT-TIMEOUT] KDE Connect timed out.".into()),
     }
     scan
 }

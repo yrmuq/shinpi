@@ -708,7 +708,8 @@ impl App {
                 {
                     use device::Kind::*;
                     d.name = name;
-                    d.kind = [Mouse, Keyboard, Headset, Gamepad, Other][self.edit_kind.min(4)];
+                    d.kind =
+                        [Mouse, Keyboard, Headset, Gamepad, Other, Phone][self.edit_kind.min(5)];
                 }
                 self.dialog = None;
             }

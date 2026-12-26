@@ -242,11 +242,17 @@ impl Config {
             }
         }
         for selected in &mut self.devices {
-            if let Some(fresh) = scan
-                .find(&selected.id)
-                .filter(|d| d.has_reading() && d.reading != selected.reading)
+            let current = scan.find(&selected.id);
+            if let Some(fresh) =
+                current.filter(|d| d.has_reading() && d.reading != selected.reading)
             {
                 selected.reading = fresh.reading.clone();
+                changed = true;
+            } else if selected.source == "KDE Connect"
+                && selected.reading.charging
+                && current.is_none()
+            {
+                selected.reading.charging = false;
                 changed = true;
             }
         }
@@ -395,6 +401,26 @@ pub fn apply_autostart(enabled: bool, path: &std::path::Path) -> std::io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_phone_keeps_its_level_and_recovers_charging_on_reconnect() {
+        let mut cfg = Config::default();
+        let mut phone = Device::new("one".into(), "Phone".into(), Kind::Phone, "KDE Connect");
+        phone.reading.percent = Some(42);
+        phone.reading.charging = true;
+        cfg.add(&phone);
+        let mut cfg: Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert!(cfg.observe(&Scan::default()));
+        assert_eq!(cfg.devices[0].reading.percent, Some(42));
+        assert!(!cfg.devices[0].reading.charging);
+        let mut fresh = Scan::default();
+        phone.reading.percent = Some(57);
+        fresh.insert(phone);
+        assert!(cfg.observe(&fresh));
+        assert_eq!(cfg.devices[0].reading.percent, Some(57));
+        assert!(cfg.devices[0].reading.charging);
+        assert!(!cfg.observe(&fresh));
+    }
 
     #[test]
     fn startup_defaults_on_and_respects_saved_choices() {

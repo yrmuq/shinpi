@@ -7,6 +7,7 @@ pub enum Kind {
     Headset,
     Gamepad,
     Other,
+    Phone,
 }
 
 impl Kind {
@@ -17,6 +18,7 @@ impl Kind {
             Self::Headset => "audio-headphones",
             Self::Gamepad => "input-gaming",
             Self::Other => "battery",
+            Self::Phone => "smartphone",
         }
     }
 
