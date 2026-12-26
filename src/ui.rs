@@ -252,7 +252,7 @@ impl Panel {
             "battery",
             "edit",
             "refresh",
-            "charging"
+            "smartphone"
         );
     }
     fn icon(&self, name: &str, size: u32, ink: Rgb) -> El<'static> {
@@ -480,21 +480,15 @@ impl Panel {
     }
 
     fn battery_value(&self, reading: &device::Reading) -> El<'_> {
-        let ink = if reading.charging {
-            Rgb {
-                r: 61,
-                g: 174,
-                b: 233,
-            }
-        } else {
-            reading
-                .band()
-                .map(icons::charge_color)
-                .unwrap_or(self.palette.text)
-        };
+        let ink = reading
+            .band()
+            .map(icons::charge_color)
+            .unwrap_or(self.palette.text);
         let mut value = row![].spacing(3).align_y(Center);
         if reading.charging {
-            value = value.push(self.icon("charging", 16, ink));
+            if let Some(bolt) = icons::svg_image(include_bytes!("../ui/icons/charging.svg")) {
+                value = value.push(svg(bolt).width(16).height(16));
+            }
         }
         value = value.push(
             text(
@@ -868,7 +862,14 @@ impl App {
                     self.field(
                         "Device icon",
                         self.choices(
-                            &["Mouse", "Keyboard", "Headphones", "Gamepad", "Battery"],
+                            &[
+                                "Mouse",
+                                "Keyboard",
+                                "Headphones",
+                                "Gamepad",
+                                "Battery",
+                                "Phone"
+                            ],
                             self.edit_kind,
                             M::EditKind
                         )
@@ -892,16 +893,8 @@ impl App {
                     let added = self.ui.config.devices.iter().any(|s| d.matches_id(&s.id));
                     let body = row![
                         self.ui.icon(d.kind.icon(), 22, self.ui.palette.text),
-                        column![
-                            text(&d.name),
-                            text(format!(
-                                "{} · {}",
-                                d.source,
-                                self.ui.catalog.reading(&d.reading)
-                            ))
-                            .size(12)
-                        ]
-                        .width(Fill),
+                        column![text(&d.name), text(&d.source).size(12)].width(Fill),
+                        self.ui.battery_value(&d.reading),
                         text(self.ui.tr(if added { "Device added" } else { "Add" }))
                     ]
                     .align_y(Center)

@@ -20,6 +20,8 @@
 | `SHINPI-HID-TIMEOUT` | No matching battery report arrived within the query deadline. |
 | `SHINPI-HID-UNSUPPORTED` | A device did not expose a supported battery feature. |
 | `SHINPI-INSTANCE` | The application could not acquire its instance lock. |
+| `SHINPI-KDECONNECT` | Could not query the running KDE Connect service for paired, reachable devices. |
+| `SHINPI-KDECONNECT-TIMEOUT` | KDE Connect discovery exceeded the two-second time limit. |
 | `SHINPI-LINK` | The desktop portal could not open a link. |
 | `SHINPI-NOTIFY` | The desktop notification service failed to send a notification. |
 | `SHINPI-READINGS-OUTPUT` | The device readings could not be encoded as JSON. |

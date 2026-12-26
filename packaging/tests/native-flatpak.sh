@@ -22,6 +22,7 @@ esac
 dbus-run-session -- sh shared-ci/desktop/gui.sh flatpak wayland "$app"
 dbus-run-session -- xvfb-run -a sh shared-ci/desktop/gui.sh flatpak x11 "$app"
 if [ "$channel" = test ]; then
+    dbus-run-session -- /usr/bin/python3 packaging/tests/kde-connect.py flatpak run --nosocket=wayland "$app"
     XDG_SESSION_TYPE=x11 dbus-run-session -- xvfb-run -a /usr/bin/python3 \
         packaging/tests/live-theme.py flatpak run --nosocket=wayland "$app"
     sh packaging/tests/install-ci-tools.sh kwin-wayland plasma-desktop papirus-icon-theme strace

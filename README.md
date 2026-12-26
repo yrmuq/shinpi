@@ -24,7 +24,7 @@ After switching to this build, you can remove old shinpi window rules manually i
 
 ## Features
 
-- Battery readings through Linux `power_supply`, BlueZ, UPower, selected HID interfaces and Bluetooth RFCOMM.
+- Battery readings through Linux `power_supply`, BlueZ, UPower, KDE Connect, selected HID interfaces and Bluetooth RFCOMM.
 - Manual device selection, custom names and icons, and saved readings for disconnected devices.
 - A tray battery icon showing the lowest device level, with color, monochrome and orientation options.
 - Low-battery notifications with a configurable threshold and shared repeat interval.
@@ -36,6 +36,8 @@ After switching to this build, you can remove old shinpi window rules manually i
 ## Supported Devices
 
 The [device catalog](docs/devices.md) lists models, receivers, connection modes and hardware verification status. Linux can report additional devices through system battery services. Shared receivers use a family name when they cannot identify the exact model.
+
+To add a phone, pair it in KDE Connect and enable battery sharing. While the phone is connected and reporting its charge, select it under `Devices` → `Add`. If it disconnects, Shinpi keeps the last percentage and hides the charging indicator.
 
 For supported, paired earbuds, Shinpi uses the advertised Bluetooth service to read separate left, right and case levels when available. This requires BlueZ to allow the profile connection. PlayStation controllers over Bluetooth need full input reports from a game or Steam. Shinpi leaves the input mode unchanged.
 
@@ -85,7 +87,7 @@ After a missed HID response, automatic retries back off for up to five minutes. 
 
 The empty panel's `Add` button disappears after selecting a device; further devices are added through Settings. Sources are listed separately, so choose the source that works best for each device.
 
-The mouse wheel scrolls settings content without changing field values or selections. Charging devices show a blue lightning bolt and blue battery text.
+The mouse wheel scrolls settings content without changing field values or selections. A blue lightning bolt appears to the left of the percentage during charging. The percentage keeps its usual battery-level color.
 
 Discrete battery levels are displayed as estimates: Critical `10%`, Low `25%`, Normal `50%`, High `75%`, Full `100%`. These estimates use the same color scale and notification threshold as numeric readings.
 
