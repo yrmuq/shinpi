@@ -12,7 +12,11 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    sync::mpsc::UnboundedSender,
+    time::timeout,
+};
 
 pub fn acquire(mode: &str, catalog: &Catalog) -> Result<Option<(File, UnixListener)>, String> {
     let lock_error =
@@ -92,27 +96,17 @@ pub async fn listen(listener: UnixListener, sender: UnboundedSender<Message>) {
     };
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
-    while let Ok((stream, _)) = listener.accept().await {
+    while let Ok((mut stream, _)) = listener.accept().await {
         if stream.peer_cred().is_ok_and(|peer| peer.uid() == uid) {
-            let mut action = [0];
-            if !matches!(
-                tokio::time::timeout(Duration::from_secs(1), stream.readable()).await,
-                Ok(Ok(()))
-            ) || !matches!(stream.try_read(&mut action), Ok(1))
-            {
-                continue;
-            }
-            let message = match action {
-                [0] => Message::ShowPanel,
-                [1] => Message::Settings,
+            let message = match timeout(Duration::from_secs(1), stream.read_u8()).await {
+                Ok(Ok(0)) => Message::ShowPanel,
+                Ok(Ok(1)) => Message::Settings,
                 _ => continue,
             };
             if sender.send(message).is_err() {
                 break;
             }
-            if stream.writable().await.is_ok() {
-                let _ = stream.try_write(&[1]);
-            }
+            let _ = timeout(Duration::from_secs(1), stream.write_u8(1)).await;
         }
     }
 }
@@ -139,5 +133,17 @@ mod tests {
         }
         request(&address, true).unwrap();
         assert!(matches!(rx.try_recv(), Ok(Message::Settings)));
+
+        // The listener may accept before the client gets scheduled to write.
+        let mut delayed = UnixStream::connect_addr(&address).unwrap();
+        delayed
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(25));
+        delayed.write_all(&[0]).unwrap();
+        let mut ack = [0];
+        delayed.read_exact(&mut ack).unwrap();
+        assert_eq!(ack, [1]);
+        assert!(matches!(rx.try_recv(), Ok(Message::ShowPanel)));
     }
 }
