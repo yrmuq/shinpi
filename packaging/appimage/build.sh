@@ -67,5 +67,5 @@ cp "$ROOT/src/icon.svg" "$APPDIR/shinpi.svg"
 rsvg-convert -w 256 -h 256 "$APPDIR/shinpi.svg" -o "$APPDIR/shinpi.png"
 cp "$APPDIR/shinpi.png" "$APPDIR/.DirIcon"
 
-python3 shared-ci/desktop/cargo-package.py appimage "$CHANNEL" "$APPDIR"
+python3 shared-ci/desktop/cargo/package.py appimage "$CHANNEL" "$APPDIR"
 sh shared-ci/desktop/appimage.sh "$APPDIR"

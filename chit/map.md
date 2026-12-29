@@ -1,5 +1,6 @@
 # map
 
+- `desktop/cargo/` в `yrmuq/.github` собирает пакеты, проверяет обновления и разделение профилей. Выбор задаёт `desktop.package_layout` в `.github/project.yml`.
 - `third_party/iced_tiny_skia/` — обрезка текста по границам раскрытого меню.
 
 - `src/main.rs`, `src/app.rs` — запуск, CLI, опрос через Tokio, события, жизненный цикл окон и сохранение состояния.
