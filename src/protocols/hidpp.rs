@@ -84,7 +84,7 @@ impl Link<'_> {
     }
 }
 
-fn battery(id: u16, data: &[u8]) -> Result<Reading> {
+fn battery(id: u16, precise: bool, data: &[u8]) -> Result<Reading> {
     let &[soc, bits, state, ..] = data else {
         return Err(Error::Invalid);
     };
@@ -95,7 +95,7 @@ fn battery(id: u16, data: &[u8]) -> Result<Reading> {
         return Err(Error::Invalid);
     }
     let charging = matches!(state, 1 | 2) || (state == 4 && id == 0x1000);
-    if id == 0x1004 && soc == 0 {
+    if id == 0x1004 && !precise {
         let level = match bits {
             1 => "Критический",
             2 => "Низкий",
@@ -139,8 +139,18 @@ pub(super) fn query(
             Err(Error::Unsupported) => continue,
             Err(e) => return Err(e),
         };
+        let precise = if id == 0x1004 {
+            match link.call(f, 0x0d, [0; 3]) {
+                Ok(caps) => Some(caps[1] & 2 != 0),
+                Err(Error::Unsupported) => None,
+                Err(e) => return Err(e),
+            }
+        } else {
+            Some(true)
+        };
         let cmd = if id == 0x1004 { 0x1d } else { 0x0d };
-        let reading = battery(id, &link.call(f, cmd, [0; 3])?)?;
+        let status = link.call(f, cmd, [0; 3])?;
+        let reading = battery(id, precise.unwrap_or(status[0] != 0), &status)?;
         if multi {
             let _ = link.identify(name, kind);
         }
@@ -165,9 +175,15 @@ mod tests {
     }
     #[test]
     fn unified_and_legacy_features() {
-        assert_eq!(battery(0x1004, &[0, 2, 0]).unwrap().percentage(), Some(25));
-        assert_eq!(battery(0x1004, &[75, 0, 1]), percent(75, true));
-        assert_eq!(battery(0x1000, &[0, 0, 3]), Ok(full()));
-        assert_eq!(battery(0x1000, &[255, 0, 0]), Err(Error::Invalid));
+        assert_eq!(battery(0x1004, true, &[0, 0, 0]), percent(0, false));
+        assert_eq!(battery(0x1004, true, &[0, 1, 1]), percent(0, true));
+        assert_eq!(battery(0x1004, false, &[0, 0, 0]), Err(Error::Invalid));
+        assert_eq!(
+            battery(0x1004, false, &[0, 2, 0]).unwrap().percentage(),
+            Some(25)
+        );
+        assert_eq!(battery(0x1004, true, &[75, 0, 1]), percent(75, true));
+        assert_eq!(battery(0x1000, true, &[0, 0, 3]), Ok(full()));
+        assert_eq!(battery(0x1000, true, &[255, 0, 0]), Err(Error::Invalid));
     }
 }

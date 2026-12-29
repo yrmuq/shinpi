@@ -107,8 +107,32 @@ impl Reading {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum GeneratedName {
+    Wireless,
+    Bluetooth,
+    Earbud { name: Option<String>, part: String },
+}
+
+impl GeneratedName {
+    pub fn display(&self, catalog: &crate::i18n::Catalog) -> String {
+        match self {
+            Self::Wireless => catalog.tr("Wireless device"),
+            Self::Bluetooth => catalog.tr("Bluetooth device"),
+            Self::Earbud { name, part } => {
+                let name = name
+                    .clone()
+                    .unwrap_or_else(|| catalog.tr("Bluetooth device"));
+                format!("{name} · {}", catalog.tr(part))
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Device {
+    #[serde(skip)]
+    pub generated: Option<GeneratedName>,
     #[serde(skip)]
     pub id: String,
     #[serde(skip)]
@@ -127,6 +151,7 @@ impl Device {
         Self {
             id: format!("{source}:{key}"),
             native_id: None,
+            generated: None,
             updated_at: 0,
             name,
             kind,
@@ -135,6 +160,12 @@ impl Device {
             status: String::new(),
         }
     }
+    pub fn display_name(&self, catalog: &crate::i18n::Catalog) -> String {
+        self.generated
+            .as_ref()
+            .map_or_else(|| self.name.clone(), |g| g.display(catalog))
+    }
+
     pub fn has_reading(&self) -> bool {
         self.reading.percent.is_some() || self.reading.level.is_some() || self.reading.charging
     }

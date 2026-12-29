@@ -31,14 +31,47 @@ fn profile(info: &DeviceInfo) -> Option<&'static Profile> {
         .then_some(p)
 }
 
-fn key(info: &DeviceInfo) -> String {
+fn serial_key(vid: u16, pid: u16, interface: i32, serial: &str) -> Option<String> {
+    let serial = serial.trim();
+    if serial.is_empty()
+        || serial.chars().any(char::is_control)
+        || serial.chars().all(|c| c == '0')
+        || matches!(
+            serial.to_ascii_lowercase().as_str(),
+            "unknown" | "none" | "default" | "n/a"
+        )
+    {
+        return None;
+    }
+    Some(format!(
+        "usb-serial:{vid:04x}:{pid:04x}:{interface}:{}:{serial}",
+        serial.len()
+    ))
+}
+
+fn keys(info: &DeviceInfo) -> (String, Option<String>) {
     let raw_path = info.path().to_string_lossy();
     let node = Path::new(raw_path.as_ref()).file_name().unwrap_or_default();
     let sysfs = Path::new("/sys/class/hidraw").join(node).join("device");
     let unique = fs::read_to_string(sysfs.join("uniq")).unwrap_or_default();
-    address(&unique)
-        .or_else(|| info.serial_number().and_then(address))
-        .unwrap_or_else(|| format!("sys:{}", sysfs.canonicalize().unwrap_or(sysfs).display()))
+    if let Some(key) = address(&unique).or_else(|| info.serial_number().and_then(address)) {
+        return (key, None);
+    }
+    let path = format!("sys:{}", sysfs.canonicalize().unwrap_or(sysfs).display());
+    let serial = if matches!(info.bus_type(), BusType::Usb) {
+        let key = |s: &str| {
+            serial_key(
+                info.vendor_id(),
+                info.product_id(),
+                info.interface_number(),
+                s,
+            )
+        };
+        info.serial_number().and_then(key).or_else(|| key(&unique))
+    } else {
+        None
+    };
+    (path, serial)
 }
 
 fn status(error: &Error) -> String {
@@ -103,13 +136,23 @@ impl Scanner {
         };
         let mut paths = HashSet::new();
         let mut previous = std::mem::take(&mut self.waiting);
+        let mut serials = HashMap::new();
+        let mut candidates = Vec::new();
         for info in api.device_list() {
             let Some(p) = profile(info) else { continue };
             if !paths.insert(info.path().to_bytes()) {
                 continue;
             }
+            let (path, serial) = keys(info);
+            if let Some(key) = &serial {
+                *serials.entry(key.clone()).or_insert(0) += 1;
+            }
+            candidates.push((info, p, path, serial));
+        }
+        for (info, p, path, serial) in candidates {
             let product = info.product_string().unwrap_or_default();
-            let key = key(info);
+            let serial = serial.filter(|key| serials.get(key) == Some(&1));
+            let key = serial.as_ref().unwrap_or(&path);
             let multi = p.protocol == Protocol::HidppMulti;
             let mut handle = None;
             for slot in 1..=if multi { 6 } else { 1 } {
@@ -119,7 +162,13 @@ impl Scanner {
                     p.kind,
                     p.source(),
                 );
+                if serial.is_some() {
+                    row.native_id = Some(format!("{}:{path}", p.source()));
+                }
                 if multi {
+                    if let Some(native) = &mut row.native_id {
+                        native.push_str(&format!("/slot{slot}"));
+                    }
                     row.id.push_str(&format!("/slot{slot}"));
                     row.name.push_str(&format!(" #{slot}"));
                 }
@@ -180,6 +229,46 @@ impl Scanner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn usb_serial_promotes_existing_selection_without_losing_names() {
+        use crate::{config::Config, device::Kind};
+        let make = |serial: &str, interface| serial_key(1, 2, interface, serial);
+        assert!(make("0000000", 2).is_none());
+        let id = make("ABC12345", 2).unwrap();
+        assert_ne!(make("ABC12345", 3).unwrap(), id);
+        let old = Device::new(
+            "sys:port1".into(),
+            "Original".into(),
+            Kind::Mouse,
+            "USB HID",
+        );
+        let mut cfg = Config::default();
+        cfg.add(&old);
+        cfg.devices[0].name = "Custom".into();
+        let mut mouse = Device::new(id, "Mouse".into(), Kind::Mouse, "USB HID");
+        mouse.native_id = Some(old.id.clone());
+        let mut scan = Scan::default();
+        scan.insert(mouse.clone());
+        assert!(cfg.observe(&scan));
+        assert_eq!(cfg.devices[0].id, mouse.id);
+        let mut scan = Scan::default();
+        mouse.native_id = Some("USB HID:sys:port2".into());
+        mouse.reading.percent = Some(88);
+        scan.insert(mouse);
+        let mut other = Device::new(
+            make("PQR12345", 2).unwrap(),
+            "Mouse".into(),
+            Kind::Mouse,
+            "USB HID",
+        );
+        other.native_id = Some(old.id);
+        other.reading.percent = Some(22);
+        scan.insert(other);
+        assert!(cfg.observe(&scan));
+        assert_eq!(cfg.devices[0].name, "Custom");
+        assert_eq!(cfg.devices[0].reading.percent, Some(88));
+    }
+
     #[test]
     fn only_unavailable_devices_back_off() {
         let mut delay = None;

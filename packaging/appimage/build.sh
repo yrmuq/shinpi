@@ -16,7 +16,12 @@ case "$ARCH" in
     *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
 cd "$ROOT"
-cargo build --locked --release
+case "${CHANNEL:-test}" in
+    stable) cargo build --locked --release --features stable ;;
+    test) cargo build --locked --release ;;
+    *) exit 1 ;;
+esac
+export CHANNEL=${CHANNEL:-test}
 BIN="${CARGO_TARGET_DIR:-$ROOT/target}/release/shinpi"
 test -x "$BIN"
 
@@ -58,11 +63,9 @@ done
 
 cp "$PACK/AppRun" "$APPDIR/AppRun"
 chmod +x "$APPDIR/AppRun"
-cp "$ROOT/packaging/io.github.yrmuq.shinpi.desktop" "$APPDIR/shinpi.desktop"
-cp "$APPDIR/shinpi.desktop" "$APPDIR/usr/share/applications/io.github.yrmuq.shinpi.desktop"
-cp "$ROOT/assets/icon.svg" "$APPDIR/shinpi.svg"
+cp "$ROOT/src/icon.svg" "$APPDIR/shinpi.svg"
 rsvg-convert -w 256 -h 256 "$APPDIR/shinpi.svg" -o "$APPDIR/shinpi.png"
 cp "$APPDIR/shinpi.png" "$APPDIR/.DirIcon"
-cp "$APPDIR/shinpi.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/shinpi.svg"
 
+python3 shared-ci/desktop/cargo-package.py appimage "$CHANNEL" "$APPDIR"
 sh shared-ci/desktop/appimage.sh "$APPDIR"

@@ -30,11 +30,11 @@
     "name": "shinpi",
     "buildsystem": "simple",
     "build-commands": [
-      "cargo build --offline --locked --release",
+      "cargo build --offline --locked --release --features stable",
       "install -Dm755 target/release/shinpi /app/bin/shinpi",
       "install -Dm644 packaging/io.github.yrmuq.shinpi.desktop /app/share/applications/io.github.yrmuq.shinpi.desktop",
       "sed -i 's/Icon=shinpi/Icon=io.github.yrmuq.shinpi/' /app/share/applications/io.github.yrmuq.shinpi.desktop",
-      "install -Dm644 assets/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.yrmuq.shinpi.svg",
+      "install -Dm644 src/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.yrmuq.shinpi.svg",
       "install -d /app/share/shinpi/languages /app/share/doc/shinpi",
       "cp languages/*.ini /app/share/shinpi/languages/",
       "cp LICENSE NOTICE ui/icons/COPYING packaging/70-shinpi.rules /app/share/doc/shinpi/"

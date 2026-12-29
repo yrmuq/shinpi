@@ -84,15 +84,43 @@ impl Default for Config {
 pub struct Selected {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated: Option<crate::device::GeneratedName>,
     pub kind: Kind,
     pub source: String,
     #[serde(default)]
     pub reading: Reading,
     #[serde(default)]
     pub last_notified: u64,
+    #[serde(skip)]
+    pub notified_at: Option<std::time::Instant>,
+}
+
+impl Selected {
+    pub fn display_name(&self, catalog: &crate::i18n::Catalog) -> String {
+        self.generated
+            .as_ref()
+            .map_or_else(|| self.name.clone(), |g| g.display(catalog))
+    }
 }
 
 impl Config {
+    pub fn restore_intervals(&mut self, now: u64) -> bool {
+        let start = std::time::Instant::now();
+        let mut changed = false;
+        for d in &mut self.devices {
+            if d.last_notified > now {
+                d.last_notified = now;
+                changed = true;
+            }
+            if d.last_notified != 0 {
+                d.notified_at =
+                    start.checked_sub(std::time::Duration::from_secs(now - d.last_notified));
+            }
+        }
+        changed
+    }
+
     pub fn set_panel_scale(&mut self, percent: u32) {
         self.panel_scale = (percent.clamp(75, 150) + 2) / 5 * 5;
     }
@@ -104,7 +132,7 @@ impl Config {
     pub fn normalize_metrics(&mut self) {
         let width = self.legacy_width.take().unwrap_or(300);
         self.set_panel_scale(if self.panel_scale == 0 {
-            width.clamp(280, 800) / 3
+            (width.clamp(280, 800) + 7) / 15 * 5
         } else {
             self.panel_scale
         });
@@ -200,10 +228,12 @@ impl Config {
         self.devices.push(Selected {
             id: device.id.clone(),
             name: device.name.clone(),
+            generated: device.generated.clone(),
             kind: device.kind,
             source: device.source.clone(),
             reading: device.reading.clone(),
             last_notified: 0,
+            notified_at: None,
         });
     }
 
@@ -236,6 +266,7 @@ impl Config {
                 let removed = self.devices.remove(index);
                 let kept = &mut self.devices[earlier];
                 kept.last_notified = kept.last_notified.max(removed.last_notified);
+                kept.notified_at = kept.notified_at.max(removed.notified_at);
                 changed = true;
             } else {
                 index += 1;
@@ -243,6 +274,12 @@ impl Config {
         }
         for selected in &mut self.devices {
             let current = scan.find(&selected.id);
+            if let Some(row) = current.filter(|d| {
+                d.id != selected.id && d.native_id.is_some() && d.id.contains(":usb-serial:")
+            }) {
+                selected.id.clone_from(&row.id);
+                changed = true;
+            }
             if let Some(fresh) =
                 current.filter(|d| d.has_reading() && d.reading != selected.reading)
             {
@@ -290,7 +327,7 @@ pub fn config_dir() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".config"))
-        .join("shinpi")
+        .join(crate::channel::SLUG)
 }
 
 pub fn in_flatpak() -> bool {
@@ -309,18 +346,53 @@ pub fn desktop_config_dir() -> PathBuf {
         .unwrap_or_else(|| home().join(".config"))
 }
 
-pub fn load() -> Config {
-    let path = config_dir().join("config.json");
-    let mut config: Config = match fs::read(&path) {
-        Ok(bytes) => match serde_json::from_slice(&bytes) {
-            Ok(config) => config,
-            Err(_) => {
-                let _ = fs::copy(&path, path.with_extension("json.bak"));
-                Config::default()
+#[derive(Debug)]
+pub enum LoadError {
+    Read(std::io::Error),
+    Decode(serde_json::Error),
+}
+
+impl LoadError {
+    pub fn message(&self, catalog: &crate::i18n::Catalog) -> String {
+        match self {
+            Self::Read(e) => {
+                catalog.failure("SHINPI-CONFIG-READ", "Could not read settings: {}", e)
             }
-        },
-        Err(_) => Config::default(),
+            Self::Decode(e) => catalog.failure(
+                "SHINPI-CONFIG-DECODE",
+                "Settings are invalid. The original file was preserved: {}",
+                e,
+            ),
+        }
+    }
+}
+
+pub fn load() -> Result<Config, LoadError> {
+    load_from(&config_dir().join("config.json"))
+}
+
+fn load_from(path: &std::path::Path) -> Result<Config, LoadError> {
+    let mut config: Config = match fs::read(path) {
+        Ok(bytes) => {
+            // Serde also accepts positional arrays for structs, including [] with defaults.
+            // Decode objects directly so duplicate fields still produce a parse error.
+            if !bytes.trim_ascii_start().starts_with(b"{") {
+                return Err(LoadError::Decode(serde::de::Error::custom(
+                    "expected a JSON object",
+                )));
+            }
+            serde_json::from_slice(&bytes).map_err(LoadError::Decode)?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
+            Config::default()
+        }
+        Err(e) => return Err(LoadError::Read(e)),
     };
+    match config.language.as_str() {
+        "ru" => config.language = "Russian".into(),
+        "en" => config.language = "English".into(),
+        _ => {}
+    }
     if config.panel_position > 8 {
         config.panel_position = 0;
     }
@@ -332,30 +404,52 @@ pub fn load() -> Config {
     for device in &mut config.devices {
         device.reading.percent = device.reading.percent.filter(|p| *p <= 100);
     }
-    config
+    Ok(config)
 }
 
 pub fn save(config: &Config) -> std::io::Result<()> {
-    fs::create_dir_all(config_dir())?;
-    let temporary = config_dir().join("config.json.tmp");
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    file.write_all(&serde_json::to_vec_pretty(config)?)?;
-    file.sync_all()?;
-    fs::rename(temporary, config_dir().join("config.json"))
+    save_in(&config_dir(), config)
+}
+
+fn save_in(dir: &std::path::Path, config: &Config) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(config)?;
+    fs::create_dir_all(dir)?;
+    let pid = std::process::id();
+    let mut attempt = 0;
+    let (temporary, mut file) = loop {
+        let path = dir.join(format!("config.json.tmp.{pid}.{attempt}"));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            Ok(file) => break (path, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 128 => {
+                attempt += 1
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let result = file
+        .write_all(&bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| fs::rename(&temporary, dir.join("config.json")));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 pub fn autostart_path() -> PathBuf {
-    desktop_config_dir().join("autostart/io.github.yrmuq.shinpi.desktop")
+    desktop_config_dir()
+        .join("autostart")
+        .join(format!("{}.desktop", crate::channel::ID))
 }
 
 fn launch_command() -> std::io::Result<String> {
     if in_flatpak() || std::env::var_os("FLATPAK_ID").is_some() {
-        return Ok("flatpak run io.github.yrmuq.shinpi".into());
+        return Ok(format!("flatpak run {}", crate::channel::ID));
     }
     let exe = match std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
         Some(path) => PathBuf::from(path),
@@ -380,27 +474,221 @@ fn launch_command() -> std::io::Result<String> {
     Ok(format!("\"{quoted}\""))
 }
 
-pub fn apply_autostart(enabled: bool, path: &std::path::Path) -> std::io::Result<()> {
-    if !enabled {
-        return match fs::remove_file(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            result => result,
-        };
+fn autostart_entry(command: &str) -> String {
+    let (name, id) = (crate::channel::NAME, crate::channel::ID);
+    format!("[Desktop Entry]\nType=Application\nName={name}\nExec={command}\nIcon={id}\nTerminal=false\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\n")
+}
+
+pub fn apply_autostart(
+    enabled: bool,
+    path: &std::path::Path,
+    explicit: bool,
+) -> std::io::Result<bool> {
+    sync_autostart(path, &launch_command()?, enabled, explicit)
+}
+
+fn sync_autostart(
+    path: &std::path::Path,
+    command: &str,
+    enabled: bool,
+    explicit: bool,
+) -> std::io::Result<bool> {
+    let current = match fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    if let Some(text) = &current {
+        let old = text
+            .lines()
+            .find_map(|line| line.strip_prefix("Exec="))
+            .unwrap_or_default();
+        let hidden = text
+            .lines()
+            .any(|line| line.trim().eq_ignore_ascii_case("Hidden=true"));
+        if hidden && !explicit {
+            return Ok(false);
+        }
+        let same_format = old == command || (old.starts_with('"') && command.starts_with('"'));
+        let normalized: String = text
+            .lines()
+            .filter(|line| !line.trim().eq_ignore_ascii_case("Hidden=true"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        if path.is_symlink() || !same_format || normalized != autostart_entry(old) {
+            if explicit && (enabled || (!hidden && old == command)) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "Autostart entry belongs to another installation.",
+                ));
+            }
+            return Ok(!hidden && enabled && old == command);
+        }
+        if !enabled {
+            fs::remove_file(path)?;
+            return Ok(false);
+        }
+        if old == command && !hidden {
+            return Ok(true);
+        }
     }
-    let command = launch_command()?;
-    let entry = format!("[Desktop Entry]\nType=Application\nName=shinpi\nExec={command}\nIcon=io.github.yrmuq.shinpi\nTerminal=false\nStartupNotify=false\nX-KDE-StartupNotify=false\nX-KDE-autostart-after=panel\n");
-    if fs::read_to_string(path).is_ok_and(|s| s == entry) {
-        return Ok(());
+    if !enabled {
+        return Ok(false);
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(path, entry)
+    let entry = autostart_entry(command);
+    if current.is_none() {
+        fs::File::create_new(path)?.write_all(entry.as_bytes())?;
+    } else {
+        fs::write(path, entry)?;
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_profile_survives_resize_and_two_restarts() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../packaging/tests/profile.json")).unwrap();
+        let mut raw = fixture["config"].clone();
+        raw["settings_width"] = 640.into();
+        raw["language"] = "Russian".into();
+        let dir = std::env::temp_dir().join(format!("shinpi-profile-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.json");
+        fs::write(&path, raw.to_string()).unwrap();
+        let mut cfg = load_from(&path).unwrap();
+        assert_eq!(cfg.settings_width, 640);
+        cfg.settings_width = 713;
+        for _ in 0..2 {
+            save_in(&dir, &cfg).unwrap();
+            cfg = load_from(&path).unwrap();
+            assert_eq!(cfg.settings_width, 713);
+            assert_eq!(cfg.language, "Russian");
+            assert!(!cfg.autostart && !cfg.lock_window_size && !cfg.tray_animations);
+            for (key, value) in fixture["config"].as_object().unwrap() {
+                assert_eq!(&serde_json::to_value(&cfg).unwrap()[key], value, "{key}");
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn loading_is_read_only_even_when_the_profile_is_broken() {
+        let dir = std::env::temp_dir().join(format!("shinpi-load-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.json");
+        let backup = dir.join("config.json.bak");
+        assert!(load_from(&path).unwrap().devices.is_empty());
+        assert!(!path.exists());
+        fs::write(&backup, "{}").unwrap();
+        for invalid in [
+            "{",
+            "[]",
+            " \t\n[]",
+            r#"["dark"]"#,
+            "null",
+            r#"{"theme":"dark","theme":"light"}"#,
+        ] {
+            fs::write(&path, invalid).unwrap();
+            assert!(matches!(load_from(&path), Err(LoadError::Decode(_))));
+            assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+            assert_eq!(fs::read_to_string(&backup).unwrap(), "{}");
+        }
+        assert!(matches!(load_from(&dir), Err(LoadError::Read(_))));
+        for (code, language) in [("ru", "Russian"), ("en", "English"), ("French", "French")] {
+            let raw = format!(r#"{{"language":"{code}","panel_width":308}}"#);
+            fs::write(&path, &raw).unwrap();
+            let cfg = load_from(&path).unwrap();
+            assert_eq!(cfg.language, language);
+            assert_eq!(cfg.panel_scale, 105);
+            assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn saving_never_truncates_a_leftover_and_cleans_up_only_its_own_failed_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("shinpi-write-{pid}"));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("config.json");
+        let legacy = dir.join("config.json.tmp");
+        let collision = dir.join(format!("config.json.tmp.{pid}.0"));
+        let own = dir.join(format!("config.json.tmp.{pid}.1"));
+        fs::write(&legacy, b"legacy").unwrap();
+        fs::write(&collision, b"previous").unwrap();
+        // Renaming a file onto a directory must fail, even for privileged test users.
+        fs::create_dir(&path).unwrap();
+        assert!(save_in(&dir, &Config::default()).is_err());
+        assert!(!own.exists());
+        fs::remove_dir(&path).unwrap();
+        let cfg = Config {
+            language: "Russian".into(),
+            ..Config::default()
+        };
+        save_in(&dir, &cfg).unwrap();
+        assert_eq!(load_from(&path).unwrap().language, "Russian");
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o077, 0);
+        assert!(!own.exists());
+        assert_eq!(fs::read(&legacy).unwrap(), b"legacy");
+        assert_eq!(fs::read(&collision).unwrap(), b"previous");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_width_rounds_to_the_nearest_scale_step() {
+        for width in 280u32..=800 {
+            let mut cfg = Config {
+                legacy_width: Some(width),
+                panel_scale: 0,
+                ..Config::default()
+            };
+            cfg.normalize_metrics();
+            let expected = (75u32..=150)
+                .step_by(5)
+                .min_by_key(|scale| width.abs_diff(3 * scale))
+                .unwrap();
+            assert_eq!(cfg.panel_scale, expected, "width {width}");
+        }
+    }
+
+    #[test]
+    fn autostart_respects_kde_and_the_other_package_in_both_launch_orders() {
+        let dir = std::env::temp_dir().join(format!("shinpi-autostart-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("shinpi.desktop");
+        let appimage = "\"/Applications/Shinpi.AppImage\"";
+        let flatpak = "flatpak run io.github.yrmuq.shinpi";
+        for (first, second) in [(appimage, flatpak), (flatpak, appimage)] {
+            assert!(sync_autostart(&path, first, true, false).unwrap());
+            assert!(!sync_autostart(&path, second, true, false).unwrap());
+            assert!(sync_autostart(&path, second, true, true).is_err());
+            assert!(!sync_autostart(&path, second, false, true).unwrap());
+            assert_eq!(fs::read_to_string(&path).unwrap(), autostart_entry(first));
+            assert!(!sync_autostart(&path, first, false, true).unwrap());
+            assert!(!path.exists());
+        }
+        let hidden = format!("{}Hidden=true\n", autostart_entry(appimage));
+        fs::write(&path, &hidden).unwrap();
+        assert!(!sync_autostart(&path, appimage, true, false).unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), hidden);
+        assert!(sync_autostart(&path, appimage, true, true).unwrap());
+        let moved = "\"/New Path/Shinpi.AppImage\"";
+        assert!(sync_autostart(&path, moved, true, false).unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), autostart_entry(moved));
+        let custom = format!("{}OnlyShowIn=KDE;\n", autostart_entry(moved));
+        fs::write(&path, &custom).unwrap();
+        assert!(sync_autostart(&path, moved, false, true).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), custom);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn offline_phone_keeps_its_level_and_recovers_charging_on_reconnect() {
@@ -433,9 +721,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("shinpi-startup-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let path = dir.join("shinpi.desktop");
-        apply_autostart(true, &path).unwrap();
+        apply_autostart(true, &path, true).unwrap();
         assert!(fs::read_to_string(&path).unwrap().contains("\nExec="));
-        apply_autostart(false, &path).unwrap();
+        apply_autostart(false, &path, true).unwrap();
         assert!(!path.exists());
         fs::remove_dir(dir).unwrap();
     }

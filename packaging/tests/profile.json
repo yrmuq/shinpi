@@ -1,0 +1,16 @@
+{
+  "config": {
+    "autostart": false,
+    "tray_animations": false,
+    "lock_window_size": false,
+    "settings_height": 667,
+    "notifications": true,
+    "history_count": 3,
+    "history": [
+      {
+        "message": "Offline test",
+        "at": 1760000000
+      }
+    ]
+  }
+}

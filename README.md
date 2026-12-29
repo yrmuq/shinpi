@@ -68,7 +68,7 @@ After a missed HID response, automatic retries back off for up to five minutes. 
 | Reset at the bottom of General | Restore appearance defaults, including the history limit, and hide Dev; keep selected devices, notification rules and the update-check preference. |
 | Panel size in General → Appearance | Scale the tray panel and notifications from 75% to 150% in 5% steps. The default is 100%. Existing panel widths are converted to the nearest supported scale using 300 px as the baseline. |
 | Tiles per row in General → Appearance | Choose 3 to 6 columns in Tiles mode (default 3). Each tile is 92 × 92 at 100%. Empty slots keep the full width available for notifications. |
-| Start with KDE in General | Launch at login. Enabled by default. |
+| Start with KDE in General | Launch at login. Enabled by default. A KDE opt-out is respected. Disable autostart in the current installation before enabling it in another format. |
 | Enable notifications in General → Notifications | Switch off to stop desktop notifications, hide the triangle and erase local history. Test notifications are disabled too. |
 | Recent notifications in General → Notifications | Set the number of recent entries to keep. Lowering the limit discards older entries; `0` clears and disables history. |
 | Animations in General → Appearance | Select None for instant changes or Tray panel (default) to animate the panel and notification history. On Wayland without layer-shell, the desktop controls window transitions. |
@@ -79,10 +79,13 @@ After a missed HID response, automatic retries back off for up to five minutes. 
 | Settings → General → Buttons type | Switch the tray panel between a list and a tile grid. |
 | `Escape` | Close the unpinned panel. |
 | `Tab`, `Enter`, `Space` | Navigate and activate toolbar controls. |
-| `--window` | Open the panel at startup. |
+| `--window` | Open the panel, including when Shinpi is already running. A second request keeps an open panel visible. |
+| `--settings` | Open or focus the settings window. |
 | `--once` | Print readings and source warnings as JSON. |
 | `--print-udev-rules` | Print access rules for supported HID devices. |
 | `--help` | Show command-line help. |
+
+Run the application with at most one command-line option. If settings cannot be read, GUI startup stops and leaves the original and any backup untouched.
 
 The empty panel's `Add` button disappears after selecting a device; further devices are added through Settings. Sources are listed separately, so choose the source that works best for each device.
 
@@ -90,7 +93,7 @@ The mouse wheel scrolls settings content without changing field values or select
 
 Discrete battery levels are displayed as estimates: Critical `10%`, Low `25%`, Normal `50%`, High `75%`, Full `100%`. These estimates use the same color scale and notification threshold as numeric readings.
 
-Changing the notification toggle, threshold or repeat interval requests a fresh reading immediately. The threshold includes equality; a `20%` reading qualifies at a `20%` threshold. Notifications require a current reading from the selected source and pause while charging. The repeat interval applies per device even if its charge crosses the threshold or it starts charging between readings.
+Changing the notification toggle, threshold or repeat interval requests a fresh reading, bypassing normal polling pauses like `Refresh`. Requests made during a scan share one follow-up scan. The threshold includes equality; a `20%` reading qualifies at a `20%` threshold. Notifications require a current reading from the selected source and pause while charging. The repeat interval applies per device even if its charge crosses the threshold or it starts charging between readings.
 
 </details>
 
@@ -120,7 +123,7 @@ Private development drafts use `X.Y.Z-dev.N`. Both formats share the same build 
 
 ### AppImage
 
-Requires `x86_64` Linux, working graphics drivers, a system D-Bus and a StatusNotifier-compatible tray. CI tests on Ubuntu 26.04 and Fedora 45. KDE Plasma is the primary desktop environment.
+Requires `x86_64` Linux with `glibc 2.43` or later, working graphics drivers, a system D-Bus and a StatusNotifier-compatible tray. On older distributions, use the [Flatpak](#flatpak). CI tests on Ubuntu 26.04 and Fedora 45. KDE Plasma is the primary desktop environment.
 
 Get the AppImage from the [latest stable release](https://github.com/yrmuq/shinpi/releases/latest) or find an earlier build in the [release archive](https://github.com/yrmuq/shinpi/releases).
 
@@ -166,6 +169,6 @@ The application runs as a regular user. The rules use `uaccess` for the active l
 | `softbuffer` | [rust-windowing/softbuffer](https://github.com/rust-windowing/softbuffer) | `MIT OR Apache-2.0` | Wayland buffers with transparency. |
 | `ksni` | [iovxw/ksni](https://github.com/iovxw/ksni) | `Unlicense` | StatusNotifier tray integration. |
 | `zbus` | [z-galaxy/zbus](https://github.com/z-galaxy/zbus) | `MIT` | Desktop and device D-Bus interfaces. |
-| `hidapi` | [ruabmbua/hidapi-rs](https://github.com/ruabmbua/hidapi-rs) | `BSD-3-Clause` | HID device access. |
+| `hidapi` | [ruabmbua/hidapi-rs](https://github.com/ruabmbua/hidapi-rs) | `MIT` | HID device access. |
 | `resvg` | [linebender/resvg](https://github.com/linebender/resvg) | `Apache-2.0 OR MIT` | Tray icon rasterization. |
 | `socket2` | [rust-lang/socket2](https://github.com/rust-lang/socket2) | `MIT OR Apache-2.0` | Bluetooth socket access. |

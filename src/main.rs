@@ -1,10 +1,12 @@
 mod about;
 mod app;
+mod channel;
 mod config;
 mod device;
 mod hid;
 mod i18n;
 mod icons;
+mod instance;
 mod layer;
 mod motion;
 mod notices;
@@ -31,8 +33,6 @@ use motion::{Kind as Transition, Motion};
 use shell::{Backend, Layout, Screen};
 use std::{
     collections::{HashMap, HashSet},
-    fs::File,
-    os::fd::AsRawFd,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -62,6 +62,9 @@ enum Message {
     Toggle(Option<(i32, i32)>, Option<String>),
     Pin,
     Refresh,
+    ShowPanel,
+    ResizeSettings(window::Direction),
+    HistoryScrolled(f32),
     Settings,
     Quit,
     CheckUpdate,
@@ -129,40 +132,44 @@ enum Event {
 async fn scan(scanner: &mut hid::Scanner, manual: bool) -> device::Scan {
     let mut worker = std::mem::take(scanner);
     let data = system::scan().await;
-    match tokio::task::spawn_blocking(move || {
-        let mut data = data;
-        worker.scan(&mut data, manual);
-        data.devices
-            .sort_by_key(|d| (d.name.to_lowercase(), d.source.clone(), d.id.clone()));
-        (data, worker)
+    let result = tokio::task::spawn_blocking(move || {
+        let mut hid = device::Scan::default();
+        worker.scan(&mut hid, manual);
+        (hid, worker)
     })
-    .await
-    {
-        Ok((data, worker)) => {
-            *scanner = worker;
-            data
-        }
-        Err(e) => device::Scan {
-            devices: vec![],
-            warnings: vec![format!("[SHINPI-HID-SCAN] HID scan failed: {e}")],
-        },
-    }
+    .await;
+    merge_readings(data, scanner, result)
 }
 
-fn single_instance() -> std::io::Result<Option<File>> {
-    std::fs::create_dir_all(config::config_dir())?;
-    let file = File::create(config::config_dir().join("shinpi.lock"))?;
-    let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-    if result == 0 {
-        Ok(Some(file))
-    } else {
-        let error = std::io::Error::last_os_error();
-        if error.kind() == std::io::ErrorKind::WouldBlock {
-            Ok(None)
-        } else {
-            Err(error)
+fn merge_readings(
+    mut data: device::Scan,
+    scanner: &mut hid::Scanner,
+    result: Result<(device::Scan, hid::Scanner), impl std::fmt::Display>,
+) -> device::Scan {
+    match result {
+        Ok((hid, worker)) => {
+            *scanner = worker;
+            data.devices.extend(hid.devices);
+            data.warnings.extend(hid.warnings);
         }
+        Err(e) => data
+            .warnings
+            .push(format!("[SHINPI-HID-SCAN] HID scan failed: {e}")),
     }
+    data.devices
+        .sort_by_key(|d| (d.name.to_lowercase(), d.source.clone(), d.id.clone()));
+    data
+}
+
+async fn next_refresh(rx: &mut tokio::sync::mpsc::UnboundedReceiver<bool>) -> Option<bool> {
+    let mut manual = match tokio::time::timeout(Duration::from_secs(60), rx.recv()).await {
+        Ok(request) => request?,
+        Err(_) => false,
+    };
+    while let Ok(force) = rx.try_recv() {
+        manual |= force;
+    }
+    Some(manual)
 }
 
 fn notification_error(catalog: &i18n::Catalog, detail: &str) -> String {
@@ -247,34 +254,48 @@ struct App {
     drag: Option<(String, usize)>,
     last_blur: Option<Instant>,
     panel_focused: bool,
+    history_scroll: f32,
+    reopen_panel: bool,
     last_toggle: Option<Instant>,
 }
 
+fn argument(args: &[String]) -> Option<&str> {
+    match args {
+        [] => Some(""),
+        [value]
+            if matches!(
+                value.as_str(),
+                "--window" | "--settings" | "--once" | "--help" | "--print-udev-rules"
+            ) =>
+        {
+            Some(value)
+        }
+        _ => None,
+    }
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let catalog = i18n::Catalog::load(&config::load().language);
+    let initial = config::load();
+    let catalog = i18n::Catalog::load(initial.as_ref().map_or("", |cfg| &cfg.language));
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help") {
-        println!("shinpi [--window | --once | --print-udev-rules]\n  --window             {}\n  --once               {}\n  --print-udev-rules   {}\n  --help               {}",
-            catalog.tr("Open the popup at startup"), catalog.tr("Print current readings as JSON without starting the GUI"),
+    let mode = argument(&args).ok_or_else(|| {
+        format!(
+            "[SHINPI-ARGUMENT] {}",
+            catalog.tr("Use at most one supported option. See --help.")
+        )
+    })?;
+    if mode == "--help" {
+        println!("{} [--window | --settings | --once | --print-udev-rules]\n  --window             {}\n  --settings           {}\n  --once               {}\n  --print-udev-rules   {}\n  --help               {}",
+            crate::channel::NAME, catalog.tr("Open the popup at startup"), catalog.tr("Open settings"), catalog.tr("Print current readings as JSON without starting the GUI"),
             catalog.tr("Print access rules for supported HID devices"), catalog.tr("Show help"));
         return Ok(());
     }
-    if args.iter().any(|a| a == "--print-udev-rules") {
+    if mode == "--print-udev-rules" {
         print!(
             "{}",
             include_str!(concat!(env!("OUT_DIR"), "/70-shinpi.rules"))
         );
         return Ok(());
-    }
-    if args
-        .iter()
-        .any(|a| !matches!(a.as_str(), "--once" | "--window"))
-    {
-        return Err(format!(
-            "[SHINPI-ARGUMENT] {}",
-            catalog.tr("Unknown argument. See --help")
-        )
-        .into());
     }
     let runtime = tokio::runtime::Runtime::new().map_err(|error| {
         catalog.failure(
@@ -283,7 +304,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             error,
         )
     })?;
-    if args.iter().any(|a| a == "--once") {
+    if mode == "--once" {
         println!(
             "{}",
             serde_json::to_string_pretty(
@@ -299,34 +320,34 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
         return Ok(());
     }
-    let Some(_lock) = single_instance().map_err(|error| {
-        catalog.failure(
-            "SHINPI-INSTANCE",
-            "Could not lock the application: {}",
-            error,
-        )
-    })?
-    else {
+    drop(initial);
+    let Some((_lock, listener)) = instance::acquire(mode, &catalog)? else {
         return Ok(());
     };
 
     let backend = shell::backend();
     let (sender, commands) = unbounded_channel();
     let (refresh, mut refresh_rx) = unbounded_channel();
-    let mut cfg = config::load();
+    let mut cfg = config::load().map_err(|error| error.message(&catalog))?;
+    let mut changed = cfg.restore_intervals(now());
     if !cfg.notifications && !cfg.history.is_empty() {
         cfg.history.clear();
+        changed = true;
+    }
+    if changed {
         config::save(&cfg)
             .map_err(|e| catalog.failure("SHINPI-CONFIG-SAVE", "Could not save settings: {}", e))?;
     }
     if cfg.autostart {
-        if let Err(e) = config::apply_autostart(true, &config::autostart_path()) {
-            eprintln!(
+        match config::apply_autostart(true, &config::autostart_path(), false) {
+            Ok(active) => cfg.autostart = active,
+            Err(e) => eprintln!(
                 "{}",
                 catalog.failure("SHINPI-AUTOSTART", "Could not write autostart: {}", e)
-            );
+            ),
         }
     }
+    runtime.spawn(instance::listen(listener, sender.clone()));
     let palette = theme::system_palette(&cfg.theme, None);
     let dark = palette.window.is_dark();
     let tray = runtime
@@ -362,19 +383,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             {
                 break;
             }
-            manual = match tokio::time::timeout(Duration::from_secs(60), refresh_rx.recv()).await {
-                Ok(None) => break,
-                Ok(Some(force)) => force,
-                Err(_) => false,
+            let Some(force) = next_refresh(&mut refresh_rx).await else {
+                break;
             };
-            while let Ok(force) = refresh_rx.try_recv() {
-                manual |= force;
-            }
+            manual = force;
         }
     });
     let font = theme::system_font();
     let settings = iced::Settings {
-        id: Some("io.github.yrmuq.shinpi".into()),
+        id: Some(crate::channel::ID.into()),
         default_text_size: font.size_px.into(),
         default_font: iced::Font {
             family: iced::font::Family::Name(Box::leak(font.family.into_boxed_str())),
@@ -390,8 +407,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let font = settings.default_font;
     let font_size = settings.default_text_size;
     let layer = (backend == Backend::Layer).then(|| layer::start(settings.clone(), sender.clone()));
-    if args.iter().any(|a| a == "--window") {
-        let _ = sender.send(Message::Toggle(None, None));
+    if mode == "--window" {
+        let _ = sender.send(Message::ShowPanel);
+    } else if mode == "--settings" {
+        let _ = sender.send(Message::Settings);
     }
     let handle = runtime.handle().clone();
     let commands = std::cell::RefCell::new(Some(commands));
@@ -451,6 +470,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             drag: None,
             last_blur: None,
             panel_focused: false,
+            history_scroll: 0.,
+            reopen_panel: false,
             last_toggle: None,
         };
         (app, task)
@@ -459,9 +480,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .settings(settings)
         .title(|app: &App, id| {
             if app.ui.panel == Some(id) {
-                "shinpi-devices".to_string()
+                crate::channel::TITLE.to_string()
             } else {
-                "shinpi".to_string()
+                crate::channel::NAME.to_string()
             }
         })
         .subscription(App::subscription)
@@ -476,7 +497,60 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("shinpi: {error}");
+        eprintln!("{}: {error}", crate::channel::NAME);
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn manual_requests_during_a_scan_share_one_forced_retry() {
+        let (tx, mut rx) = unbounded_channel();
+        for manual in [false, true, true, false] {
+            tx.send(manual).unwrap();
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        assert_eq!(runtime.block_on(next_refresh(&mut rx)), Some(true));
+        assert!(rx.is_empty());
+        tx.send(false).unwrap();
+        assert_eq!(runtime.block_on(next_refresh(&mut rx)), Some(false));
+        drop(tx);
+        assert_eq!(runtime.block_on(next_refresh(&mut rx)), None);
+    }
+
+    #[test]
+    fn hid_worker_failure_preserves_system_devices_and_warnings() {
+        let mut data = device::Scan::default();
+        data.insert(device::Device::new(
+            "one".into(),
+            "Pad".into(),
+            device::Kind::Gamepad,
+            "UPower",
+        ));
+        data.warnings.push("system warning".into());
+        let output = merge_readings(data, &mut hid::Scanner::default(), Err("worker failed"));
+        assert_eq!(output.devices[0].source, "UPower");
+        assert_eq!(output.warnings[0], "system warning");
+        assert!(output.warnings[1].starts_with("[SHINPI-HID-SCAN]"));
+    }
+
+    #[test]
+    fn exclusive_commands_reject_mixed_and_unknown_options() {
+        assert_eq!(super::argument(&[]), Some(""));
+        for option in [
+            "--window",
+            "--settings",
+            "--help",
+            "--once",
+            "--print-udev-rules",
+        ] {
+            assert_eq!(super::argument(&[option.into()]), Some(option));
+            assert_eq!(super::argument(&["--bad".into(), option.into()]), None);
+            assert_eq!(super::argument(&[option.into(), "--bad".into()]), None);
+            assert_eq!(super::argument(&[option.into(), "--once".into()]), None);
+        }
     }
 }

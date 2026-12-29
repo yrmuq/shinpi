@@ -2,8 +2,9 @@
 set -eu
 channel=${1:?Flatpak channel required}
 app=io.github.yrmuq.shinpi
-sh packaging/tests/install-ci-tools.sh dbus-daemon weston xvfb xauth x11-utils python3-dbus-next python3-pil
-export FLATPAK_USER_DIR
+sh shared-ci/desktop/install.sh dbus-daemon weston xvfb xauth x11-utils python3-dbus-next python3-pil
+export FLATPAK_USER_DIR X11_TITLE
+X11_TITLE=$(yq -er .desktop.title .github/project.yml)
 FLATPAK_USER_DIR=$(mktemp -d)
 trap 'find "$FLATPAK_USER_DIR" -depth -delete' EXIT
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -13,6 +14,8 @@ case "$channel" in
         flatpak install --user --noninteractive shinpi "$app//stable"
         ;;
     test)
+        X11_TITLE="$X11_TITLE dev"
+        app=$(yq -er .desktop.dev_id .github/project.yml)
         runtime=$(jq -er '."runtime-version"' packaging/flatpak/io.github.yrmuq.shinpi.json)
         flatpak install --user --noninteractive flathub "org.freedesktop.Platform//$runtime"
         flatpak install --user --noninteractive --bundle dist/Shinpi-x86_64.flatpak
@@ -25,7 +28,7 @@ if [ "$channel" = test ]; then
     dbus-run-session -- /usr/bin/python3 packaging/tests/kde-connect.py flatpak run --nosocket=wayland "$app"
     XDG_SESSION_TYPE=x11 dbus-run-session -- xvfb-run -a /usr/bin/python3 \
         packaging/tests/live-theme.py flatpak run --nosocket=wayland "$app"
-    sh packaging/tests/install-ci-tools.sh kwin-wayland plasma-desktop papirus-icon-theme strace
+    sh shared-ci/desktop/install.sh kwin-wayland plasma-desktop papirus-icon-theme strace
     KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland \
-        dbus-run-session -- sh packaging/tests/plasma-flatpak.sh
+        dbus-run-session -- sh packaging/tests/plasma-flatpak.sh "$app"
 fi

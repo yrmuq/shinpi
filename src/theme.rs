@@ -112,7 +112,11 @@ pub fn parse_qt_font(value: &str) -> Option<UiFont> {
     Some(UiFont {
         family: family.to_string(),
         size_px,
-        weight: qt_weight_to_css(qt_weight),
+        weight: if parts.len() >= 16 || qt_weight >= 100 {
+            qt_weight.clamp(1, 1000)
+        } else {
+            qt_weight_to_css(qt_weight)
+        },
     })
 }
 
@@ -168,19 +172,19 @@ pub struct UiPalette {
 
 impl UiPalette {
     fn builtin(dark: bool) -> Self {
-        // Breeze Dark / Breeze Light from the current Plasma Breeze color schemes.
+        // Neutral window surfaces with Breeze foreground and accent colors.
         if dark {
             Self::from_parts(
-                Rgb::new(32, 35, 38),
+                Rgb::new(32, 32, 32),
                 Rgb::new(252, 252, 252),
-                Rgb::new(41, 44, 48),
+                Rgb::new(44, 44, 44),
                 Rgb::new(161, 169, 177),
                 Rgb::new(61, 174, 233),
                 Rgb::new(252, 252, 252),
             )
         } else {
             Self::from_parts(
-                Rgb::new(239, 240, 241),
+                Rgb::new(242, 242, 242),
                 Rgb::new(35, 38, 41),
                 Rgb::new(252, 252, 252),
                 Rgb::new(112, 125, 138),
@@ -212,6 +216,32 @@ impl UiPalette {
             frame,
             outline,
         }
+    }
+
+    fn readable_surfaces(self, high_contrast: bool) -> Self {
+        if high_contrast {
+            return self;
+        }
+        let dark = self.window.is_dark();
+        let gray = |color: Rgb| {
+            let value = color.brightness().round() as u8;
+            let value = if dark {
+                value.clamp(24, 60)
+            } else {
+                value.clamp(232, 250)
+            };
+            Rgb::new(value, value, value)
+        };
+        let window = gray(self.window);
+        let button = gray(self.button);
+        Self::from_parts(
+            window,
+            window.readable(self.text),
+            button,
+            self.inactive,
+            self.accent,
+            self.accent.readable(self.accent_text),
+        )
     }
 
     fn apply_text(&mut self, text: &str) {
@@ -251,8 +281,36 @@ impl UiPalette {
 }
 
 impl Rgb {
+    fn brightness(self) -> f32 {
+        0.2126 * self.r as f32 + 0.7152 * self.g as f32 + 0.0722 * self.b as f32
+    }
+
     pub fn is_dark(self) -> bool {
-        0.2126 * self.r as f32 + 0.7152 * self.g as f32 + 0.0722 * (self.b as f32) < 128.0
+        self.brightness() < 128.0
+    }
+
+    fn luminance(self) -> f32 {
+        let linear = |value: u8| {
+            let v = f32::from(value) / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b)
+    }
+
+    fn readable(self, preferred: Self) -> Self {
+        let a = self.luminance() + 0.05;
+        let b = preferred.luminance() + 0.05;
+        if a.max(b) / a.min(b) >= 4.5 {
+            preferred
+        } else if a / 0.05 > 1.05 / a {
+            Self::new(0, 0, 0)
+        } else {
+            Self::new(255, 255, 255)
+        }
     }
 
     const fn new(r: u8, g: u8, b: u8) -> Self {
@@ -302,7 +360,13 @@ fn palette_from_globals(
         }
         colors.apply_text(text);
     }
-    colors
+    let contrast = !matches!(choice, "dark" | "light")
+        && globals.and_then(scheme_name).is_some_and(|s| {
+            s.to_ascii_lowercase()
+                .replace([' ', '-'], "")
+                .contains("highcontrast")
+        });
+    colors.readable_surfaces(contrast)
 }
 
 fn read_kdeglobals() -> Option<String> {
@@ -472,9 +536,40 @@ mod tests {
     }
 
     #[test]
+    fn qt6_weights_use_the_css_scale() {
+        for weight in [100, 400, 700] {
+            let value = format!("Noto Sans,12,-1,5,{weight},0,0,0,0,0,0,0,0,0,0,Regular");
+            assert_eq!(parse_qt_font(&value).unwrap().weight, weight);
+        }
+    }
+
+    #[test]
+    fn neutral_surfaces_preserve_accents_and_high_contrast_colors() {
+        for (background, expected) in [("255,255,255", 250), ("30,40,50", 39)] {
+            let text = format!(
+                "[Colors:Window]
+BackgroundNormal={background}
+[General]
+AccentColor=10,20,30"
+            );
+            let colors = palette_from_globals("system", None, Some(&text));
+            assert_eq!(colors.window, Rgb::new(expected, expected, expected));
+            assert_eq!(colors.accent, Rgb::new(10, 20, 30));
+            let contrast = format!(
+                "{text}
+ColorScheme=HighContrast"
+            );
+            assert_eq!(
+                palette_from_globals("system", None, Some(&contrast)).window,
+                parse_rgb(background).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn outline_darkens_the_accent_the_breeze_way() {
         let light = UiPalette::builtin(false);
-        assert_eq!(light.frame, Rgb::new(198, 200, 201));
+        assert_eq!(light.frame, Rgb::new(201, 201, 202));
         assert_eq!(light.outline, Rgb::new(57, 154, 204));
         let text = "[Colors:Window]\nBackgroundNormal=239,240,241\nForegroundNormal=35,38,41\n[Colors:Button]\nBackgroundNormal=252,252,252\nDecorationFocus=61,174,233\n[General]\nAccentColor=10,20,30\n";
         let mut colors = UiPalette::builtin(false);
