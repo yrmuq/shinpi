@@ -25,7 +25,7 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 raw-window-handle = "0.6"
 x11rb = { version = "0.13", features = ["randr"] }
 image = { version = "0.25", default-features = false, features = ["png", "webp"] }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util"] }
 zbus = "6"
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 
