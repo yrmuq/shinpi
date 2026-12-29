@@ -282,6 +282,11 @@ impl Layout {
     pub fn logical(self, pixels: u32) -> f32 {
         pixels as f32 / self.scale
     }
+    pub fn card_visible(self, index: usize, scroll: f32) -> bool {
+        let start = index as f32 * (CARD + NOTICE_GAP) as f32 - scroll;
+        start >= -0.01
+            && start + (CARD + HISTORY_PANEL_GAP) as f32 <= self.logical(self.history) + 0.01
+    }
     pub fn height(self) -> u32 {
         self.height
     }
@@ -311,7 +316,7 @@ impl Layout {
                 .output
                 .map(OutputOption::GlobalName)
                 .unwrap_or_default(),
-            namespace: Some("shinpi-devices".into()),
+            namespace: Some(crate::channel::PANEL.into()),
             ..Default::default()
         };
         Task::done(Message::NewLayerShell { id, settings })
@@ -330,7 +335,7 @@ impl Layout {
             },
             level: window::Level::AlwaysOnTop,
             platform_specific: window::settings::PlatformSpecific {
-                application_id: "shinpi-devices".into(),
+                application_id: crate::channel::PANEL.into(),
                 ..Default::default()
             },
             ..Default::default()
@@ -393,7 +398,20 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
     } else {
         count * (40 + GAP)
     };
-    let devices = scaled(HEADER + content.clamp(88, 420)).min((h - 24).max(1) as u32);
+    let max_height = (h - 24).max(1) as u32;
+    let reserve = if cfg.history_enabled() {
+        let side = matches!(cfg.panel_position, 4 | 5)
+            || hit.is_some_and(|(m, (cx, cy))| {
+                let (x, y) = (cx - m.origin.0, cy - m.origin.1);
+                cfg.panel_position == 0 && x.min(w - x) < y.min(h - y)
+            });
+        scaled(CARD + HISTORY_PANEL_GAP) * if side { 2 } else { 1 }
+    } else {
+        0
+    };
+    let devices = scaled(HEADER + content.clamp(88, 420))
+        .min(max_height.saturating_sub(reserve).max(scaled(HEADER + 40)))
+        .min(max_height);
     // Reserve room on the inward side of a side-mounted panel without moving its header.
     let side = matches!(cfg.panel_position, 4 | 5);
     let mut inset = 8;
@@ -500,6 +518,36 @@ pub fn layout(cfg: &Config, screens: &[Screen], click: Option<(i32, i32)>) -> La
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn short_screens_reserve_one_visible_notice_and_ignore_scrolled_rows() {
+        let mut cfg = Config::default();
+        cfg.set_panel_scale(150);
+        for id in 1..=10 {
+            cfg.add(&crate::device::Device::new(
+                id.to_string(),
+                "Mouse".into(),
+                crate::device::Kind::Mouse,
+                "Test",
+            ));
+        }
+        cfg.record_notice("A".into(), 1, false);
+        cfg.record_notice("B".into(), 2, false);
+        let screen = Screen {
+            id: 1,
+            origin: (0, 0),
+            size: (1280, 720),
+        };
+        for position in 0..=8 {
+            cfg.panel_position = position;
+            let l = layout(&cfg, &[screen], Some((5, 360)));
+            assert!(l.card_visible(0, 0.));
+            assert!(!l.card_visible(1, 0.));
+            assert!(!l.card_visible(0, 75.));
+            assert!(l.card_visible(1, 75.));
+            assert!(l.height() <= 720);
+        }
+    }
+
     #[test]
     fn layer_capacity_is_independent_of_visible_notifications() {
         let mut cfg = Config::default();

@@ -1,4 +1,4 @@
-use crate::device::{address, Device, Kind, Reading, Scan};
+use crate::device::{address, Device, GeneratedName, Kind, Reading, Scan};
 use std::{collections::HashMap, fs, path::Path};
 use zbus::{OwnedObjectPath, OwnedVariant};
 
@@ -48,16 +48,32 @@ pub fn power_key(path: &Path) -> String {
 }
 
 fn sysfs(scan: &mut Scan, folder: &Path) {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return;
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) => {
+            scan.warnings.push(format!(
+                "[SHINPI-POWER-DIR] Cannot list power supplies: {e}"
+            ));
+            return;
+        }
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                scan.warnings.push(format!(
+                    "[SHINPI-POWER-ENTRY] Cannot read a power supply entry: {e}"
+                ));
+                continue;
+            }
+        };
         let path = entry.path();
         if read(&path, "scope") != "Device" || read(&path, "present") == "0" {
             continue;
         }
         let model = read(&path, "model_name");
-        let name = if model.is_empty() {
+        let unnamed = model.is_empty();
+        let name = if unnamed {
             "Wireless device".into()
         } else {
             model
@@ -68,6 +84,7 @@ fn sysfs(scan: &mut Scan, folder: &Path) {
             Kind::from_name(&name),
             "Linux power_supply",
         );
+        device.generated = unnamed.then_some(GeneratedName::Wireless);
         device.reading.charging = read(&path, "status") == "Charging";
         device.reading.level = match read(&path, "capacity_level").as_str() {
             "Critical" => Some("Критический"),
@@ -113,7 +130,8 @@ async fn bluez(connection: &zbus::Connection, scan: &mut Scan) -> zbus::Result<(
         } else {
             alias
         };
-        let name = if name.is_empty() || address(&name).is_some() {
+        let unnamed = name.is_empty() || address(&name).is_some();
+        let name = if unnamed {
             "Bluetooth device".into()
         } else {
             name
@@ -143,18 +161,21 @@ async fn bluez(connection: &zbus::Connection, scan: &mut Scan) -> zbus::Result<(
                                     Kind::Headset,
                                     "Bluetooth RFCOMM",
                                 );
+                                ear.generated = Some(GeneratedName::Earbud {
+                                    name: (!unnamed).then(|| name.clone()),
+                                    part: part.into(),
+                                });
                                 ear.reading = reading;
                                 scan.insert(ear);
                             }
                         }
                     }
-                    Err(e) => scan
-                        .warnings
-                        .push(format!("[SHINPI-RFCOMM] Bluetooth RFCOMM: {e}")),
+                    Err(e) => scan.warnings.push(e),
                 }
             }
         }
         let mut device = Device::new(key, name, kind, "BlueZ");
+        device.generated = unnamed.then_some(GeneratedName::Bluetooth);
         device.reading.percent = interfaces
             .get("org.bluez.Battery1")
             .and_then(|p| p.get("Percentage"))
@@ -172,13 +193,14 @@ fn upower_device(path: &str, props: &Props) -> Option<Device> {
     let kind = match number(props, "Type") {
         5 => Kind::Mouse,
         6 => Kind::Keyboard,
-        17 | 18 => Kind::Headset,
-        28 => Kind::Gamepad,
-        12..=16 | 19..=22 => Kind::Other,
+        17 | 19 => Kind::Headset,
+        12 => Kind::Gamepad,
+        13..=16 | 18 | 20..=22 | 28 => Kind::Other,
         _ => return None,
     };
     let model = string(props, "Model");
-    let name = if model.trim().is_empty() {
+    let unnamed = model.trim().is_empty();
+    let name = if unnamed {
         "Wireless device".into()
     } else {
         model
@@ -198,6 +220,7 @@ fn upower_device(path: &str, props: &Props) -> Option<Device> {
         }
     });
     let mut device = Device::new(key, name, kind, "UPower");
+    device.generated = unnamed.then_some(GeneratedName::Wireless);
     if !serial.is_empty() {
         device.native_id = native_key.map(|key| format!("UPower:{key}"));
     }
@@ -248,13 +271,20 @@ async fn upower(connection: &zbus::Connection, scan: &mut Scan) -> zbus::Result<
         )
         .await?;
         // Hot unplug can remove an object after enumeration.
-        if let Ok(props) = properties
+        match properties
             .call::<_, _, Props>("GetAll", &("org.freedesktop.UPower.Device",))
             .await
         {
-            if let Some(device) = upower_device(path.as_str(), &props) {
-                scan.insert(device);
+            Ok(props) => {
+                if let Some(device) = upower_device(path.as_str(), &props) {
+                    scan.insert(device);
+                }
             }
+            Err(zbus::Error::MethodError(ref name, ..))
+                if name.as_str() == "org.freedesktop.DBus.Error.UnknownObject" => {}
+            Err(e) => scan.warnings.push(format!(
+                "[SHINPI-UPOWER-PROPERTIES] Cannot read UPower properties: {e}"
+            )),
         }
     }
     Ok(())
@@ -344,12 +374,15 @@ pub async fn scan() -> Scan {
     }
     let timeout = std::time::Duration::from_secs(2);
     let query = async {
-        if let Ok(connection) = zbus::connection::Builder::session()
+        match zbus::connection::Builder::session()
             .method_timeout(timeout)
             .build()
             .await
         {
-            kde_connect(&connection, &mut scan).await?;
+            Ok(connection) => kde_connect(&connection, &mut scan).await?,
+            Err(e) => scan.warnings.push(format!(
+                "[SHINPI-DBUS-SESSION] Session D-Bus unavailable: {e}"
+            )),
         }
         Ok::<_, zbus::Error>(())
     };
@@ -560,6 +593,45 @@ mod tests {
                 .is_none());
         });
     }
+    #[test]
+    fn source_failures_and_generated_names_do_not_replace_user_names() {
+        let mut scan = Scan::default();
+        sysfs(&mut scan, Path::new("/dev/null"));
+        assert!(scan.warnings[0].starts_with("[SHINPI-POWER-DIR]"));
+        let ru = crate::i18n::Catalog::load("Russian");
+        for (ty, kind) in [
+            (12u32, Kind::Gamepad),
+            (17, Kind::Headset),
+            (18, Kind::Other),
+            (19, Kind::Headset),
+            (28, Kind::Other),
+        ] {
+            let props = Props::from([
+                ("Type".into(), ty.into()),
+                ("PowerSupply".into(), false.into()),
+            ]);
+            let found = upower_device("/one", &props).unwrap();
+            assert_eq!(found.kind, kind);
+            assert_eq!(found.display_name(&ru), "Беспроводное устройство");
+        }
+        let mut cfg = crate::config::Config::default();
+        let mut d = Device::new(
+            "x".into(),
+            "Wireless device".into(),
+            Kind::Headset,
+            "Bluetooth RFCOMM",
+        );
+        assert_eq!(d.display_name(&ru), "Wireless device");
+        d.generated = Some(GeneratedName::Earbud {
+            name: Some("My Buds".into()),
+            part: "Case".into(),
+        });
+        cfg.add(&d);
+        let saved: crate::config::Config =
+            serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
+        assert_eq!(saved.devices[0].display_name(&ru), "My Buds · Футляр");
+    }
+
     #[test]
     fn upower_preserves_coarse_unknown_and_zero_without_inventing_percentages() {
         let mut p = Props::from([

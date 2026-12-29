@@ -171,12 +171,52 @@ impl Profile {
     fn release(&self) {}
 }
 
+enum Failure {
+    Setup(zbus::Error),
+    Register(zbus::Error),
+    Connect(zbus::Error),
+    Closed,
+    Telemetry(std::io::Error),
+    Timeout,
+    Remove(zbus::Error),
+}
+
+impl From<zbus::Error> for Failure {
+    fn from(e: zbus::Error) -> Self {
+        Self::Setup(e)
+    }
+}
+
+impl Failure {
+    fn message(self) -> String {
+        match self {
+            Self::Setup(e) => {
+                format!("[SHINPI-RFCOMM-SETUP] Cannot prepare Bluetooth profile: {e}")
+            }
+            Self::Register(e) => {
+                format!("[SHINPI-RFCOMM-REGISTER] Cannot register Bluetooth profile: {e}")
+            }
+            Self::Connect(e) => {
+                format!("[SHINPI-RFCOMM-CONNECT] Cannot connect Bluetooth profile: {e}")
+            }
+            Self::Closed => "[SHINPI-RFCOMM-CLOSED] Profile closed".into(),
+            Self::Telemetry(e) => {
+                format!("[SHINPI-RFCOMM-DATA] Cannot read Bluetooth battery data: {e}")
+            }
+            Self::Timeout => "[SHINPI-RFCOMM-TIMEOUT] Bluetooth battery timeout".into(),
+            Self::Remove(e) => {
+                format!("[SHINPI-RFCOMM-REMOVE] Cannot remove Bluetooth profile: {e}")
+            }
+        }
+    }
+}
+
 async fn read(
     connection: &Connection,
     device: &OwnedObjectPath,
     uuid: &str,
     family: Family,
-) -> zbus::Result<Levels> {
+) -> Result<Levels, Failure> {
     let manager = Proxy::new(
         connection,
         "org.bluez",
@@ -219,23 +259,27 @@ async fn read(
     let result = async {
         manager
             .call::<_, _, ()>("RegisterProfile", &(&path, uuid, options))
-            .await?;
+            .await
+            .map_err(Failure::Register)?;
         let read = async {
-            remote.call::<_, _, ()>("ConnectProfile", &(uuid,)).await?;
-            let fd = receiver
-                .recv()
+            remote
+                .call::<_, _, ()>("ConnectProfile", &(uuid,))
                 .await
-                .ok_or_else(|| zbus::Error::Failure("Profile closed".into()))?;
-            exchange(family, fd).await.map_err(zbus::Error::from)
+                .map_err(Failure::Connect)?;
+            let fd = receiver.recv().await.ok_or(Failure::Closed)?;
+            exchange(family, fd).await.map_err(Failure::Telemetry)
         };
         let result = timeout(Duration::from_secs(3), read).await;
         let _ = manager
             .call::<_, _, ()>("UnregisterProfile", &(&path,))
             .await;
-        result.map_err(|_| zbus::Error::Failure("Bluetooth battery timeout".into()))?
+        result.map_err(|_| Failure::Timeout)?
     }
     .await;
-    server.remove::<Profile, _>(PATH).await?;
+    server
+        .remove::<Profile, _>(PATH)
+        .await
+        .map_err(Failure::Remove)?;
     result
 }
 
@@ -243,16 +287,39 @@ pub async fn poll(
     connection: &Connection,
     device: &OwnedObjectPath,
     services: &[String],
-) -> Option<zbus::Result<Levels>> {
+) -> Option<Result<Levels, String>> {
     let &(uuid, family) = SERVICES
         .iter()
         .find(|(uuid, _)| services.iter().any(|id| id.eq_ignore_ascii_case(uuid)))?;
-    Some(read(connection, device, uuid, family).await)
+    Some(
+        read(connection, device, uuid, family)
+            .await
+            .map_err(Failure::message),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn profile_failures_have_distinct_documented_codes() {
+        let err = || zbus::Error::Failure("test".into());
+        let mut codes = std::collections::HashSet::new();
+        for failure in [
+            Failure::Setup(err()),
+            Failure::Register(err()),
+            Failure::Connect(err()),
+            Failure::Closed,
+            Failure::Telemetry(std::io::ErrorKind::InvalidData.into()),
+            Failure::Timeout,
+            Failure::Remove(err()),
+        ] {
+            let message = failure.message();
+            let code = message.split_once(']').unwrap().0.trim_start_matches('[');
+            assert!(codes.insert(code.to_owned()));
+            assert!(include_str!("../../docs/errors.md").contains(&format!("`{code}`")));
+        }
+    }
     #[test]
     fn buds_plus_capture_and_crc() {
         let mut data = [

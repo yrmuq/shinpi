@@ -17,6 +17,14 @@ const GROUPS: &[&str] = &[
 ];
 type Settings = HashMap<String, HashMap<String, OwnedVariant>>;
 
+fn affects_palette(group: &str, key: &str) -> bool {
+    match group {
+        APPEARANCE => matches!(key, "color-scheme" | "accent-color" | "contrast"),
+        "org.kde.kdeglobals.General" => key == "ColorScheme",
+        _ => GROUPS.contains(&group),
+    }
+}
+
 pub async fn watch(sender: UnboundedSender<Message>) {
     loop {
         let _ = listen(&sender).await;
@@ -44,13 +52,7 @@ async fn listen(sender: &UnboundedSender<Message>) -> zbus::Result<()> {
             let relevant = msg
                 .body()
                 .deserialize::<(&str, &str, OwnedVariant)>()
-                .is_ok_and(|(group, key, _)| {
-                    matches!(
-                        (group, key),
-                        (APPEARANCE, "color-scheme" | "accent-color")
-                            | ("org.kde.kdeglobals.General", "ColorScheme")
-                    )
-                });
+                .is_ok_and(|(group, key, _)| affects_palette(group, key));
             std::future::ready(relevant.then_some(true))
         });
     let owners = proxy
@@ -100,7 +102,11 @@ fn palette(mut settings: Settings) -> Option<UiPalette> {
         let channel = |v: f64| (v * 255.0).round() as u8;
         colors.set_accent(Rgb::new(channel(r), channel(g), channel(b)));
     }
-    Some(colors)
+    let contrast = appearance
+        .remove("contrast")
+        .and_then(|v| u32::try_from(v).ok())
+        == Some(1);
+    Some(colors.readable_surfaces(contrast))
 }
 
 #[cfg(test)]
@@ -118,7 +124,16 @@ mod tests {
     }
 
     #[test]
-    fn matching_kde_palette_keeps_custom_colors() {
+    fn every_group_read_from_the_portal_triggers_an_update() {
+        for group in &GROUPS[1..] {
+            assert!(affects_palette(group, "BackgroundNormal"));
+        }
+        assert!(affects_palette(APPEARANCE, "contrast"));
+        assert!(!affects_palette("unrelated", "BackgroundNormal"));
+    }
+
+    #[test]
+    fn matching_kde_palette_preserves_text_and_neutralizes_window_tint() {
         let settings = HashMap::from([
             (
                 APPEARANCE.into(),
@@ -133,7 +148,7 @@ mod tests {
             ),
         ]);
         let colors = palette(settings).unwrap();
-        assert_eq!(colors.window, Rgb::new(12, 23, 34));
+        assert_eq!(colors.window, Rgb::new(24, 24, 24));
         assert_eq!(colors.text, Rgb::new(236, 237, 238));
     }
 }

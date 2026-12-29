@@ -53,6 +53,11 @@ impl Catalog {
                 }
             }
         }
+        if crate::channel::DEV {
+            for row in rows.values_mut().filter(|row| row.en.contains("shinpi")) {
+                row.text = row.text.replace("shinpi", crate::channel::NAME);
+            }
+        }
         Self { language, rows }
     }
 

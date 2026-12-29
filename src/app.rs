@@ -39,7 +39,7 @@ impl App {
     }
 
     fn refresh(&mut self, manual: bool) {
-        if !self.busy {
+        if manual || !self.busy {
             self.busy = true;
             let _ = self.refresh.send(manual);
         }
@@ -81,6 +81,7 @@ impl App {
         self.refresh(false);
         self.ui.reload_graphics();
         self.click = click;
+        self.history_scroll = 0.;
         self.ui.keyboard_index = None;
         if self.backend == Backend::X11 {
             self.screens = shell::x11_screens();
@@ -126,7 +127,7 @@ impl App {
             max_size: Some(Size::new(2200., 1800.)),
             resizable: !self.ui.config.lock_window_size,
             platform_specific: window::settings::PlatformSpecific {
-                application_id: "io.github.yrmuq.shinpi".into(),
+                application_id: crate::channel::ID.into(),
                 ..Default::default()
             },
             ..Default::default()
@@ -230,7 +231,8 @@ impl App {
             if self.ui.config.devices.is_empty() {
                 controls.push(Add);
             }
-            if !self.ui.config.history_hidden {
+            let header = controls.len();
+            if !self.ui.config.history_hidden && self.ui.config.history_enabled() {
                 controls.extend(
                     self.ui
                         .config
@@ -240,19 +242,40 @@ impl App {
                         .map(|n| DismissNotice(n.id)),
                 );
             }
+            let visible = |index: usize| {
+                index < header
+                    || (self.ui.motion.is_none()
+                        && self
+                            .ui
+                            .layout
+                            .is_some_and(|l| l.card_visible(index - header, self.history_scroll)))
+            };
             match key {
                 Key::Named(Named::Escape) if !self.ui.pinned => return self.dismiss(),
                 Key::Named(Named::Tab) => {
                     let n = controls.len();
-                    self.ui.keyboard_index = Some(match self.ui.keyboard_index {
-                        Some(i) if shift => (i + n - 1) % n,
-                        Some(i) => (i + 1) % n,
-                        None if shift => n - 1,
-                        None => 0,
-                    });
+                    let current = self
+                        .ui
+                        .keyboard_index
+                        .unwrap_or(if shift { 0 } else { n - 1 })
+                        % n;
+                    self.ui.keyboard_index = (1..=n)
+                        .map(|step| {
+                            if shift {
+                                (current + n - step) % n
+                            } else {
+                                (current + step) % n
+                            }
+                        })
+                        .find(|i| visible(*i));
                 }
                 Key::Named(Named::Enter | Named::Space) => {
-                    if let Some(msg) = self.ui.keyboard_index.and_then(|i| controls.get(i)) {
+                    if let Some(msg) = self
+                        .ui
+                        .keyboard_index
+                        .filter(|i| visible(*i))
+                        .and_then(|i| controls.get(i))
+                    {
                         return self.update(msg.clone());
                     }
                 }
@@ -300,7 +323,13 @@ impl App {
         } else {
             cfg.devices
                 .iter()
-                .map(|d| format!("{}: {}", d.name, self.ui.catalog.reading(&d.reading)))
+                .map(|d| {
+                    format!(
+                        "{}: {}",
+                        d.display_name(&self.ui.catalog),
+                        self.ui.catalog.reading(&d.reading)
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("\n")
         };
@@ -371,10 +400,13 @@ impl App {
                 match result {
                     Ok(()) => {
                         if let Some(d) = self.ui.config.devices.iter_mut().find(|d| d.id == id) {
-                            d.last_notified = at;
+                            d.last_notified = now();
+                            d.notified_at = Some(Instant::now());
                         }
                         self.notification_error = None;
-                        self.ui.config.record_notice(message, at, false);
+                        if self.ui.config.record_notice(message, at, false) {
+                            self.ui.keyboard_index = None;
+                        }
                         return true;
                     }
                     Err(e) => self.notification_error = Some(e),
@@ -421,6 +453,9 @@ impl App {
             .catalog
             .tr("This test bypasses battery levels and notification rules.");
         let changed = self.ui.config.record_notice(body.clone(), now(), true);
+        if changed {
+            self.ui.keyboard_index = None;
+        }
         let epoch = self.notification_epoch;
         while self.notification_tasks.try_join_next().is_some() {}
         self.notification_tasks.spawn_on(
@@ -444,7 +479,7 @@ impl App {
                 self.ui
                     .catalog
                     .failure("SHINPI-CONFIG-SAVE", "Could not save settings: {}", e);
-            eprintln!("shinpi: {}", self.error);
+            eprintln!("{}: {}", crate::channel::NAME, self.error);
         } else if self.error.starts_with("[SHINPI-CONFIG-SAVE]") {
             self.error.clear();
         }
@@ -483,7 +518,7 @@ impl App {
                     "Could not run the event loop: {}",
                     error,
                 );
-                eprintln!("shinpi: {}", self.error);
+                eprintln!("{}: {}", crate::channel::NAME, self.error);
                 self.layer = None;
                 self.backend = Backend::Wayland;
                 if self.ui.panel.take().is_some() {
@@ -492,6 +527,35 @@ impl App {
                     return self.open_panel(self.click);
                 }
                 return Task::none();
+            }
+            ResizeSettings(direction) => {
+                if let Some(id) = self
+                    .settings
+                    .filter(|_| !self.ui.config.lock_window_size && self.dialog.is_none())
+                {
+                    return window::drag_resize(id, direction);
+                }
+                return Task::none();
+            }
+            HistoryScrolled(offset) => {
+                if (offset - self.history_scroll).abs() > 0.01 {
+                    self.history_scroll = offset;
+                    self.ui.keyboard_index = None;
+                }
+                return Task::none();
+            }
+            ShowPanel => {
+                self.last_blur = None;
+                self.last_toggle = None;
+                if let Some(id) = self.ui.panel {
+                    if self.ui.closing() {
+                        self.reopen_panel = true;
+                    } else if self.layer.is_none() {
+                        return Task::batch([window::minimize(id, false), window::gain_focus(id)]);
+                    }
+                    return Task::none();
+                }
+                return self.open_panel(None);
             }
             Toggle(p, token) => {
                 self.ui.activation = token.map(Arc::from);
@@ -559,6 +623,9 @@ impl App {
                         self.ui.panel = None;
                         self.ui.motion = None;
                         self.ui.layout = None;
+                        if std::mem::take(&mut self.reopen_panel) {
+                            return self.handle(ShowPanel);
+                        }
                     }
                     if self.settings == Some(id) {
                         self.settings = None;
@@ -678,7 +745,7 @@ impl App {
             Edit(id) => {
                 if let Some(d) = self.ui.config.devices.iter().find(|d| d.id == id) {
                     self.editing = id;
-                    self.edit_name = d.name.clone();
+                    self.edit_name = d.display_name(&self.ui.catalog);
                     self.edit_kind = d.kind as usize;
                     self.edit_error.clear();
                     self.dialog = Some(Dialog::Edit);
@@ -707,7 +774,10 @@ impl App {
                     .find(|d| d.id == self.editing)
                 {
                     use device::Kind::*;
-                    d.name = name;
+                    if name != d.display_name(&self.ui.catalog) {
+                        d.name = name;
+                        d.generated = None;
+                    }
                     d.kind =
                         [Mouse, Keyboard, Headset, Gamepad, Other, Phone][self.edit_kind.min(5)];
                 }
@@ -731,11 +801,11 @@ impl App {
             Orientation(i) => self.ui.config.tray_orientation = i.min(3) as u8,
             Colored(v) => self.ui.config.colored_icon = v,
             Autostart(enabled) => {
-                if let Err(e) = config::apply_autostart(enabled, &config::autostart_path()) {
+                if let Err(e) = config::apply_autostart(enabled, &config::autostart_path(), true) {
                     self.error = self.ui.catalog.failure(
                         "SHINPI-AUTOSTART",
                         "Could not write autostart: {}",
-                        e,
+                        self.ui.catalog.message(&e.to_string()),
                     );
                     return Task::none();
                 }
@@ -752,7 +822,7 @@ impl App {
                     self.notification_test = None;
                     self.notification_error = None;
                 }
-                self.refresh(false);
+                self.refresh(true);
             }
             CheckUpdate => {
                 self.check_updates(false);
@@ -824,11 +894,11 @@ impl App {
                     }
                     Number::Threshold => {
                         self.ui.config.low_threshold = v.min(100) as u8;
-                        self.refresh(false);
+                        self.refresh(true);
                     }
                     Number::Repeat => {
                         self.ui.config.repeat_minutes = v.clamp(1, 10080);
-                        self.refresh(false);
+                        self.refresh(true);
                     }
                     Number::SettingsWidth => {
                         self.ui.config.settings_width = v.clamp(360, 2200);
@@ -864,10 +934,12 @@ impl App {
                 return self.save_and_relayout();
             }
             DismissNotice(id) if !self.ui.config.tray_animations => {
+                self.ui.keyboard_index = None;
                 self.ui.config.history.retain(|n| n.id != id);
                 return self.save_and_relayout();
             }
             DismissNotice(id) => {
+                self.ui.keyboard_index = None;
                 notices::dismiss(&mut self.ui.config.history, id, Instant::now());
                 return Task::none();
             }

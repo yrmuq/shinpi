@@ -35,7 +35,7 @@ fn input_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
     } else if theme.extended_palette().is_dark {
         surface(theme, -0.035)
     } else {
-        Color::WHITE
+        theme.palette().background
     }
     .into();
     style.border.color = surface(theme, if focused { 0.8 } else { 0.23 });
@@ -62,7 +62,7 @@ fn dropdown_style(theme: &Theme) -> iced::widget::overlay::menu::Style {
     style.background = if theme.extended_palette().is_dark {
         surface(theme, 0.13)
     } else {
-        Color::WHITE
+        theme.palette().background
     }
     .into();
     style.border.color = surface(theme, 0.45);
@@ -464,15 +464,19 @@ impl Panel {
                         .width(Fill),
                 );
             }
-            container(scroll(notes).height(Fill))
-                .height(Fill)
-                .width(Fill)
-                .padding(if fixed || layout.top() {
-                    iced::Padding::default().top(shell::HISTORY_PANEL_GAP as f32)
-                } else {
-                    iced::Padding::default().bottom(shell::HISTORY_PANEL_GAP as f32)
-                })
-                .into()
+            container(
+                scroll(notes)
+                    .height(Fill)
+                    .on_scroll(|v| M::HistoryScrolled(v.absolute_offset().y)),
+            )
+            .height(Fill)
+            .width(Fill)
+            .padding(if fixed || layout.top() {
+                iced::Padding::default().top(shell::HISTORY_PANEL_GAP as f32)
+            } else {
+                iced::Padding::default().bottom(shell::HISTORY_PANEL_GAP as f32)
+            })
+            .into()
         } else {
             space().into()
         };
@@ -507,13 +511,14 @@ impl Panel {
         let tiles = self.config.tiles;
         let icon = self.icon(d.kind.icon(), if tiles { 32 } else { 22 }, p.text);
         let value = self.battery_value(&d.reading);
-        let name = text(self.fit_name(&d.name, width - if tiles { 12. } else { 116. }))
+        let display = d.display_name(&self.catalog);
+        let name = text(self.fit_name(&display, width - if tiles { 12. } else { 116. }))
             .width(Fill)
             .wrapping(text::Wrapping::None);
         let name = container(if tiles { name.center() } else { name })
             .width(Fill)
             .clip(true);
-        let name = tooltip(name, text(d.name.clone()), tooltip::Position::FollowCursor)
+        let name = tooltip(name, text(display), tooltip::Position::FollowCursor)
             .style(container::rounded_box);
         let body: El = if tiles {
             column![
@@ -615,8 +620,61 @@ impl App {
                 backdrop
             };
             stack![base, opaque(backdrop)].into()
-        } else {
+        } else if self.ui.config.lock_window_size {
             base.into()
+        } else {
+            use iced::mouse::Interaction::*;
+            use window::Direction::*;
+            // These hit targets fit inside the existing 12 px of padding.
+            let grip = |direction, cursor, width: Length, height: Length| {
+                mouse_area(space().width(width).height(height))
+                    .interaction(cursor)
+                    .on_press(M::ResizeSettings(direction))
+            };
+            let edge = Length::Fixed(6.);
+            let corner = Length::Fixed(12.);
+            let band = |left, center, right| {
+                row![
+                    grip(
+                        left,
+                        if matches!(left, NorthWest) {
+                            ResizingDiagonallyDown
+                        } else {
+                            ResizingDiagonallyUp
+                        },
+                        corner,
+                        corner
+                    ),
+                    container(grip(center, ResizingVertically, Fill, edge))
+                        .height(corner)
+                        .align_y(if matches!(center, North) {
+                            iced::alignment::Vertical::Top
+                        } else {
+                            iced::alignment::Vertical::Bottom
+                        }),
+                    grip(
+                        right,
+                        if matches!(right, SouthEast) {
+                            ResizingDiagonallyDown
+                        } else {
+                            ResizingDiagonallyUp
+                        },
+                        corner,
+                        corner
+                    ),
+                ]
+            };
+            let grips = column![
+                band(NorthWest, North, NorthEast),
+                row![
+                    grip(West, ResizingHorizontally, edge, Fill),
+                    space().width(Fill),
+                    grip(East, ResizingHorizontally, edge, Fill)
+                ]
+                .height(Fill),
+                band(SouthWest, South, SouthEast)
+            ];
+            stack![base, grips].into()
         }
     }
     fn field<'a>(&self, label: &str, control: impl Into<El<'a>>) -> El<'a> {
@@ -699,7 +757,7 @@ impl App {
             .iter()
             .position(|(name, _)| name == &c.language)
             .map_or(0, |i| i + 1);
-        let dark = self.ui.palette.window.r < 128;
+        let dark = self.ui.palette.window.is_dark();
         let preview = icons::tray_svg(c.minimum(), c.tray_orientation, c.colored_icon, dark);
         let preview = svg(svg::Handle::from_memory(preview.into_bytes()))
             .width(32)
@@ -789,7 +847,7 @@ impl App {
             let body = row![
                 self.ui.icon(d.kind.icon(), 24, p.text),
                 column![
-                    text(&d.name),
+                    text(d.display_name(&self.ui.catalog)),
                     text(&d.source).color(color(p.inactive)).size(12)
                 ]
                 .width(Fill),
@@ -893,7 +951,11 @@ impl App {
                     let added = self.ui.config.devices.iter().any(|s| d.matches_id(&s.id));
                     let body = row![
                         self.ui.icon(d.kind.icon(), 22, self.ui.palette.text),
-                        column![text(&d.name), text(&d.source).size(12)].width(Fill),
+                        column![
+                            text(d.display_name(&self.ui.catalog)),
+                            text(&d.source).size(12)
+                        ]
+                        .width(Fill),
                         self.ui.battery_value(&d.reading),
                         text(self.ui.tr(if added { "Device added" } else { "Add" }))
                     ]
@@ -915,12 +977,7 @@ impl App {
                         "Each source is listed separately. Choose the one that works for you."
                     )),
                     scroll(rows).height(Fill),
-                    row![
-                        self.ui
-                            .action("Refresh", (!self.busy).then_some(M::Refresh)),
-                        close
-                    ]
-                    .spacing(8)
+                    row![self.ui.action("Refresh", Some(M::Refresh)), close].spacing(8)
                 ]
                 .spacing(10)
                 .into()
@@ -936,7 +993,7 @@ impl App {
                     if !d.status.is_empty() {
                         lines.push(format!(
                             "{} ({}): {}",
-                            d.name,
+                            d.display_name(&self.ui.catalog),
                             d.source,
                             self.ui.catalog.message(&d.status)
                         ));
@@ -996,13 +1053,13 @@ impl App {
         let width = cfg.settings_width as f32 - 24. - 2. * padding;
         let narrow = width < 470.;
         let logo = svg(svg::Handle::from_memory(
-            include_bytes!("../assets/icon.svg").as_slice(),
+            include_bytes!("icon.svg").as_slice(),
         ))
         .width(cfg.logo_size as f32)
         .height(cfg.logo_size as f32);
         let branding = column![
             mouse_area(logo).on_press(M::LogoTapped),
-            text("shinpi").font(self.ui.bold()).size(16)
+            text(crate::channel::NAME).font(self.ui.bold()).size(16)
         ]
         .align_x(Center)
         .spacing(8)

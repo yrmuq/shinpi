@@ -19,7 +19,7 @@ pub fn due(
                 d.id.clone(),
                 catalog.trf(
                     "{}: low battery — {}",
-                    &[&d.name, &catalog.reading(&d.reading)],
+                    &[&d.display_name(catalog), &catalog.reading(&d.reading)],
                 ),
             )
         })
@@ -42,10 +42,11 @@ fn blocked(config: &Config, selected: &Selected, fresh: &Scan, now: u64) -> Opti
     if percent > config.low_threshold {
         return Some("Battery level is above the threshold.");
     }
-    if selected.last_notified != 0
-        && now >= selected.last_notified
-        && now - selected.last_notified < u64::from(config.repeat_minutes) * 60
-    {
+    let elapsed = selected.notified_at.map_or_else(
+        || now.saturating_sub(selected.last_notified),
+        |sent| sent.elapsed().as_secs(),
+    );
+    if selected.last_notified != 0 && elapsed < u64::from(config.repeat_minutes) * 60 {
         return Some("Waiting for the repeat interval.");
     }
     None
@@ -71,7 +72,7 @@ pub fn diagnostics(
             catalog.trf(
                 "{} ({}): {} — {}",
                 &[
-                    &selected.name,
+                    &selected.display_name(catalog),
                     &selected.source,
                     &reading,
                     &catalog.tr(blocked(config, selected, fresh, now)
@@ -94,10 +95,7 @@ pub async fn send(title: &str, message: &str) -> zbus::Result<u32> {
         .replace('<', "&lt;")
         .replace('>', "&gt;");
     let hints = HashMap::from([
-        (
-            "desktop-entry",
-            zbus::Variant::from("io.github.yrmuq.shinpi"),
-        ),
+        ("desktop-entry", zbus::Variant::from(crate::channel::ID)),
         ("urgency", zbus::Variant::from(1u8)),
     ]);
     let actions: Vec<&str> = vec![];
@@ -108,7 +106,7 @@ pub async fn send(title: &str, message: &str) -> zbus::Result<u32> {
             Some("org.freedesktop.Notifications"),
             "Notify",
             &(
-                "shinpi",
+                crate::channel::NAME,
                 0u32,
                 "battery-low",
                 title,
@@ -126,6 +124,26 @@ pub async fn send(title: &str, message: &str) -> zbus::Result<u32> {
 mod tests {
     use super::*;
     use crate::device::{Device, Kind};
+    #[test]
+    fn clock_changes_never_bypass_or_extend_the_interval() {
+        let mut cfg = Config::default();
+        let mut mouse = Device::new("one".into(), "Mouse".into(), Kind::Mouse, "HID");
+        mouse.reading.percent = Some(12);
+        cfg.add(&mouse);
+        let mut scan = Scan::default();
+        scan.insert(mouse);
+        cfg.devices[0].last_notified = 10000;
+        assert!(blocked(&cfg, &cfg.devices[0], &scan, 9999).is_some());
+        assert!(cfg.restore_intervals(9000));
+        assert_eq!(cfg.devices[0].last_notified, 9000);
+        assert!(blocked(&cfg, &cfg.devices[0], &scan, 50000).is_some());
+        cfg.devices[0].notified_at =
+            std::time::Instant::now().checked_sub(Duration::from_secs(3601));
+        assert!(blocked(&cfg, &cfg.devices[0], &scan, 8999).is_none());
+        assert!(!cfg.restore_intervals(12601));
+        assert!(blocked(&cfg, &cfg.devices[0], &scan, 12601).is_none());
+    }
+
     #[test]
     fn diagnostics_explain_why_a_saved_twenty_percent_reading_cannot_notify() {
         let catalog = crate::i18n::Catalog::load("English");

@@ -2,7 +2,7 @@
 
 | Code | Meaning / Cause |
 | --- | --- |
-| `SHINPI-ARGUMENT` | An unsupported command-line argument was supplied. |
+| `SHINPI-ARGUMENT` | An unknown option or more than one command-line option was supplied. |
 | `SHINPI-AUTOSTART` | Could not create, update or remove the KDE autostart entry. |
 | `SHINPI-BLUEZ` | The BlueZ battery source query failed. |
 | `SHINPI-CONFIG-SAVE` | Application settings could not be saved. |
@@ -25,7 +25,6 @@
 | `SHINPI-LINK` | The desktop portal could not open a link. |
 | `SHINPI-NOTIFY` | The desktop notification service failed to send a notification. |
 | `SHINPI-READINGS-OUTPUT` | The device readings could not be encoded as JSON. |
-| `SHINPI-RFCOMM` | BlueZ could not open a supported earbud profile or return valid battery telemetry. |
 | `SHINPI-RUNTIME` | The background runtime could not start. |
 | `SHINPI-TRAY` | The StatusNotifier tray service could not start. |
 | `SHINPI-UPDATE-BODY` | The GitHub response body could not be read. |
@@ -37,6 +36,21 @@
 | `SHINPI-UPDATE-REQUEST` | A connection or transport error prevented the GitHub request. |
 | `SHINPI-UPDATE-WORKER` | The background update check task terminated unexpectedly. |
 | `SHINPI-UPOWER` | The UPower battery source query failed. |
+| `SHINPI-ACTIVATE` | The running instance did not acknowledge a request to show its panel or settings. |
+| `SHINPI-CONFIG-READ` | The settings file could not be read. The application leaves it untouched. |
+| `SHINPI-CONFIG-DECODE` | The settings are damaged or incompatible. Startup stops before writing any settings. |
+| `SHINPI-DBUS-SESSION` | The session bus was unavailable for KDE Connect discovery. |
+| `SHINPI-LISTEN` | The instance could not open the local channel for panel requests. |
+| `SHINPI-POWER-DIR` | The Linux power supply directory could not be opened. |
+| `SHINPI-POWER-ENTRY` | An entry in the Linux power supply directory could not be read. |
+| `SHINPI-RFCOMM-SETUP` | The BlueZ profile service or local callback could not be prepared. |
+| `SHINPI-RFCOMM-REGISTER` | BlueZ refused to register the Bluetooth battery profile. |
+| `SHINPI-RFCOMM-CONNECT` | BlueZ could not connect to the paired earbud profile. |
+| `SHINPI-RFCOMM-CLOSED` | The profile closed before handing over the Bluetooth connection. |
+| `SHINPI-RFCOMM-TIMEOUT` | The earbud profile did not return data before the deadline. |
+| `SHINPI-RFCOMM-DATA` | The earbud stream failed or contained no valid battery data. |
+| `SHINPI-RFCOMM-REMOVE` | The local Bluetooth profile could not be removed after the query. |
+| `SHINPI-UPOWER-PROPERTIES` | Reading the properties of a listed UPower device failed. |
 | `SHINPI-KWIN` | Deprecated. KWin placement failed before failure codes were split by cause. |
 | `SHINPI-UPDATE` | Deprecated. An update check failed before the failure codes were split by cause. |
 | `SHINPI-BACKEND` | Deprecated. The display backend could not initialize. |
@@ -57,3 +71,4 @@
 | `SHINPI-POPUP-INIT` | Deprecated. The device panel could not be created. |
 | `SHINPI-POPUP-SHOW` | Deprecated. The device panel could not be shown. |
 | `SHINPI-SETTINGS-INIT` | Deprecated. The settings window could not be created. |
+| `SHINPI-RFCOMM` | Deprecated. A Bluetooth battery query failed before the failure codes were split by cause. |
